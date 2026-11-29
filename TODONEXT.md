@@ -58,6 +58,9 @@ notebooks, README/CHANGELOG updates, `.agents/skills/licsbas/SKILL.md`.
 - [x] NISAR step renamed to `01_get_geotiff_nisar` convention; “Output files”
       data structure shown in `-h`; `--max` size filter; real `lisar_extra`
       API (top-level `nisar_data`/`lics_proc_tools`, ASF session streaming).
+- [x] `12_loop_closure`: `--sbovl` (mm-aware loop closure; -l default 50 mm,
+      --nullify_threshold default 100 mm; plain avg/abs without wrapping and
+      without ref compensation; ref area protected under --nullify_aggressive)
 - [x] `02op_phasebias`: start/end dates in the generated config are now
       **derived from the pair list in `-i`** (first date of the first pair,
       last date of the last pair); `--start/--end` still override.

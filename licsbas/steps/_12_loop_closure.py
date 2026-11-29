@@ -24,7 +24,7 @@ Input & output files
 ===============
 Inputs in GEOCml*/ :
  - yyyymmdd_yyyymmdd/
-   - yyyymmdd_yyyymmdd.unw[.png]
+   - yyyymmdd_yyyymmdd.unw[.png]        (or, with --sbovl: yyyymmdd_yyyymmdd.sbovldiff.adf.mm)
    - yyyymmdd_yyyymmdd.cc
  - slc.mli.par
  - baselines (may be dummy)
@@ -57,6 +57,7 @@ Outputs in TS_GEOCml*/ :
    - n_ifg_noloop[.png]: Number of interferograms without forming a loop
    - loop_ph_avg[.png]: Average wrapped loop phase closure
    - loop_ph_avg_abs[.png]: Average absolute wrapped loop phase closure (optional use for masking)
+     (with --sbovl: average absolute loop closure error in mm, no phase wrapping)
    [- n_nullify[.png]  : Number of nullified pixels due to unwrapping errors]
    [- n_nullify_rat[.png] : Ratio of the nullified pixels to all interferograms that form a loop]
  - 12ifg_ras/*.png     : png (link) of unw to be used
@@ -69,21 +70,28 @@ Outputs in TS_GEOCml*/ :
 Usage
 =====
 LiCSBAS12_loop_closure.py -d ifgdir [-t tsadir] [-l loop_thre] [--multi_prime]
- [--rm_ifg_list file] [--n_para int] [--nullify] [--ref_approx lon/lat] [--nopngs] [--nullify_skip_backup] [--nullify_fix_ref] [--nullify_aggressive]
+ [--rm_ifg_list file] [--n_para int] [--nullify] [--ref_approx lon/lat] [--nopngs] [--nullify_skip_backup] [--nullify_fix_ref] [--nullify_aggressive] [--sbovl]
 
- -d  Path to the GEOCml* dir containing stack of unw data.
+ -d  Path to the GEOCml* dir containing stack of unw data
+     (or, with --sbovl: stack of sbovl data, yyyymmdd_yyyymmdd.sbovldiff.adf.mm).
  -t  Path to the output TS_GEOCml* dir. (Default: TS_GEOCml*)
- -l  Threshold of RMS of loop phase (Default: 1.5 rad)
+ -l  Threshold of RMS of loop phase; unit = unit of the input ([mm or rad];
+     Default: 1.5 rad, or 50 mm with --sbovl)
  --multi_prime  Multi Prime mode (take into account bias in loop)
  --rm_ifg_list  Manually remove ifgs listed in a file
  --n_para  Number of parallel processing (Default: # of usable CPU)
- --nullify Nullify unw values causing loop residuals >pi, per-pixel
+ --nullify Nullify values causing loop residuals above the nullify threshold, per-pixel
  --ref_approx  Approximate geographic coordinates for reference area (lon/lat)
  --nopngs Do not generate png previews of loop closures (often takes long)
  --nullify_skip_backup  Do not save original ifgs (before nullification) - by default: save them. Note, skipping this backup would affect no-loop-ifg number (step 13)
- --nullify_threshold Threshold to detect phase loop closure errors (Default: pi) [rad]
+ --nullify_threshold Threshold to detect loop closure errors; unit = unit of the input ([mm or rad])
+     (Default: pi rad, or 100 mm with --sbovl)
  --nullify_fix_ref Additional nullification control flag - preferring major connected components (solves unreliable reference point)
- --nullify_aggressive Nullify unless ALL loops are GOOD (default: only nullify if all loops are bad) # PEB
+ --nullify_aggressive Nullify unless ALL loops are GOOD (default: only nullify if all loops are bad); the ref area is never nullified # PEB
+ --sbovl  Input is an SBOVL stack (unit mm instead of rad). Thresholds are then in mm,
+     no 2pi/median debias and no ref-area compensation are applied, and loop_ph_avg /
+     loop_ph_avg_abs are the plain (average) absolute loop closure error in mm (not
+     wrapped phase).
 """
 # %% Change log
 '''
@@ -167,20 +175,21 @@ def main(argv=None):
     print("{} {}".format(os.path.basename(argv[0]), ' '.join(argv[1:])), flush=True)
 
     global Aloop, resultsdir, ifgdates, ifgdir, length, width, loop_pngdir, cycle, nullify_threshold, save_ori_unw, nullify_fix_ref, \
-        multi_prime, bad_ifg, noref_ifg, bad_ifg_all, refy1, refy2, refx1, refx2, cmap_noise_r, nullify_aggressive  ## for parallel processing
+        multi_prime, bad_ifg, noref_ifg, bad_ifg_all, refy1, refy2, refx1, refx2, cmap_noise_r, nullify_aggressive,         sbovl, PHASE_SUFFIX, PHASE_UNIT  ## for parallel processing
 
     # %% Set default
     ifgdir = []
     tsadir = []
-    loop_thre = 1.5
+    loop_thre = None
     multi_prime = False
+    sbovl = False
     rm_ifg_list = []
     nullify = False
     nullify_fix_ref = False
     ref_approx = False
     do_pngs = True
     save_ori_unw = True
-    nullify_threshold = np.pi
+    nullify_threshold = None
     nullify_aggressive = False
 
     try:
@@ -197,7 +206,7 @@ def main(argv=None):
     try:
         try:
             opts, args = getopt.getopt(argv[1:], "hd:t:l:",
-                                       ["help", "multi_prime", "nullify", "nullify_fix_ref", "nullify_aggressive", "skip_pngs", "nopngs",
+                                       ["help", "multi_prime", "sbovl", "nullify", "nullify_fix_ref", "nullify_aggressive", "skip_pngs", "nopngs",
                                         "rm_ifg_list=", "n_para=", "ref_approx=", "nullify_skip_backup", "nullify_threshold="])
         except getopt.error as msg:
             raise Usage(msg)
@@ -211,6 +220,8 @@ def main(argv=None):
                 tsadir = a
             elif o == '-l':
                 loop_thre = float(a)
+            elif o == '--sbovl':
+                sbovl = True
             elif o == '--multi_prime':
                 multi_prime = True
             elif o == '--rm_ifg_list':
@@ -242,13 +253,23 @@ def main(argv=None):
         if rm_ifg_list and not os.path.exists(rm_ifg_list):
             raise Usage('No {} exists!'.format(rm_ifg_list))
 
+        ### Unit-dependent defaults (only when the user has not set them)
+        if loop_thre is None:
+            loop_thre = 50.0 if sbovl else 1.5              # mm for --sbovl, rad otherwise
+        if nullify_threshold is None:
+            nullify_threshold = 100.0 if sbovl else np.pi   # mm for --sbovl, rad otherwise
+
     except Usage as err:
         print("\nERROR:", file=sys.stderr, end='')
         print("  " + str(err.msg), file=sys.stderr)
         print("\nFor help, use -h or --help.\n", file=sys.stderr)
         return 2
 
-    print("\nloop_thre : {} rad".format(loop_thre), flush=True)
+    PHASE_SUFFIX = '.sbovldiff.adf.mm' if sbovl else '.unw'
+    PHASE_UNIT = 'mm' if sbovl else 'rad'
+
+    print("\nloop_thre : {} {}".format(loop_thre, PHASE_UNIT), flush=True)
+    print("nullify_threshold : {} {}".format(nullify_threshold, PHASE_UNIT), flush=True)
 
     # %% Directory setting
     ifgdir = os.path.abspath(ifgdir)
@@ -424,11 +445,12 @@ def main(argv=None):
         if ifgd in bad_ifg:
             continue
 
-        unwfile = os.path.join(ifgdir, ifgd, ifgd + '.unw')
-        unwfile_ori = os.path.join(ifgdir, ifgd, ifgd + '.unw.ori')
-        # if the orig (i.e. before nullification) unw exists, we will use it as input
-        if os.path.exists(unwfile_ori):
-            unwfile = unwfile_ori
+        unwfile = os.path.join(ifgdir, ifgd, ifgd + PHASE_SUFFIX)
+        if not sbovl:
+            unwfile_ori = os.path.join(ifgdir, ifgd, ifgd + '.unw.ori')
+            # if the orig (i.e. before nullification) unw exists, we will use it as input
+            if os.path.exists(unwfile_ori):
+                unwfile = unwfile_ori
         unw = io_lib.read_img(unwfile, length, width)
 
         unw[unw == 0] = np.nan  # Fill 0 with nan
@@ -595,10 +617,11 @@ def main(argv=None):
         if ifgd in bad_ifg:
             continue
 
-        unwfile = os.path.join(ifgdir, ifgd, ifgd + '.unw')
-        unwfile_ori = os.path.join(ifgdir, ifgd, ifgd + '.unw.ori')
-        if os.path.exists(unwfile_ori):
-            unwfile = unwfile_ori
+        unwfile = os.path.join(ifgdir, ifgd, ifgd + PHASE_SUFFIX)
+        if not sbovl:
+            unwfile_ori = os.path.join(ifgdir, ifgd, ifgd + '.unw.ori')
+            if os.path.exists(unwfile_ori):
+                unwfile = unwfile_ori
         unw_ref = io_lib.read_img(unwfile, length, width)[refy1:refy2, refx1:refx2]
 
         unw_ref[unw_ref == 0] = np.nan  # Fill 0 with nan
@@ -708,6 +731,9 @@ def main(argv=None):
             mask = da.loc[:, :, ifgd].values
             # this will use only unws with mask having both True and False, i.e. all points False = unw not used in any loop, to check
             if not np.min(mask) and np.max(mask):
+                if nullify_aggressive:
+                    # protect the ref area: assumed valid, never nullify it
+                    mask[refy1:refy2, refx1:refx2] = True
                 n_nullify = n_nullify + np.multiply(np.logical_not(np.array(mask)), 1)
                 nullify_unw(ifgd, mask)
         # recalculating ns_loop_err to be after nullification (long but... ok for now)
@@ -817,7 +843,7 @@ def main(argv=None):
             coh_avg_freq += coh
             n_coh_freq += (coh != 0)
         ii = ii + 1
-        unwfile = os.path.join(ifgdir, ifgd, ifgd+'.unw') # after nullification
+        unwfile = os.path.join(ifgdir, ifgd, ifgd + PHASE_SUFFIX) # after nullification
         #unwfile_ori = os.path.join(ifgdir, ifgd, ifgd + '.unw.ori')
         #if os.path.exists(unwfile_ori):
         #    unwfile = unwfile_ori
@@ -892,7 +918,7 @@ def main(argv=None):
 
     # %% Link ras
     ### First, identify suffix of raster image (ras, bmp, or png?)
-    unwfile = os.path.join(ifgdir, ifgdates[0], ifgdates[0] + '.unw')
+    unwfile = os.path.join(ifgdir, ifgdates[0], ifgdates[0] + PHASE_SUFFIX)
     if os.path.exists(unwfile + '.ras'):
         suffix = '.ras'
     elif os.path.exists(unwfile + '.bmp'):
@@ -905,7 +931,7 @@ def main(argv=None):
         suffix = ''
     if suffix:
         for ifgd in ifgdates:
-            rasname = ifgd + '.unw' + suffix
+            rasname = ifgd + PHASE_SUFFIX + suffix
             rasorg = os.path.join(ifgdir, ifgd, rasname)
             ### Bad ifgs
             if ifgd in bad_ifg_all:
@@ -1018,8 +1044,7 @@ def generate_pngs(i):
     n_loop = Aloop.shape[0]
 
     ### Read unw
-    unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length,
-                                                                            width)
+    unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length, width, suffix=PHASE_SUFFIX)
 
     ### Skip if bad ifg is included
     if ifgd12 in bad_ifg or ifgd23 in bad_ifg or ifgd13 in bad_ifg:
@@ -1042,12 +1067,16 @@ def generate_pngs(i):
         bias = np.nan
         rms = np.inf
     else:
-        loop_2pin = np.round(np.nanmedian(loop_ph) / (2 * np.pi)) * 2 * np.pi
-        loop_ph = loop_ph - loop_2pin  # unbias 2pi x n
+        if not sbovl:
+            # 2pi*n / median bias removal is only meaningful for phase (rad), not for mm (--sbovl)
+            if not sbovl:
+                # 2pi*n / median bias removal is only meaningful for phase (rad), not for mm (--sbovl)
+                loop_2pin = np.round(np.nanmedian(loop_ph) / (2 * np.pi)) * 2 * np.pi
+                loop_ph = loop_ph - loop_2pin  # unbias 2pi x n
 
-        if multi_prime:
-            bias = np.nanmedian(loop_ph)
-            loop_ph = loop_ph - bias  # unbias inconsistent fraction phase
+                if multi_prime:
+                    bias = np.nanmedian(loop_ph)
+                    loop_ph = loop_ph - bias  # unbias inconsistent fraction phase
 
         rms = np.sqrt(np.nanmean(loop_ph ** 2))
 
@@ -1062,15 +1091,18 @@ def generate_pngs(i):
         shutil.move(oldpng, loop_pngdir)
     else:
         ### Make png. Take time a little.
-        titles4 = ['{} ({}*2pi/cycle)'.format(ifgd12, cycle),
-                   '{} ({}*2pi/cycle)'.format(ifgd23, cycle),
-                   '{} ({}*2pi/cycle)'.format(ifgd13, cycle), ]
-        if multi_prime:
+        if sbovl:
+            titles4 = ['{} ({})'.format(ifgd, PHASE_UNIT) for ifgd in (ifgd12, ifgd23, ifgd13)]
+        else:
+            titles4 = ['{} ({}*2pi/cycle)'.format(ifgd12, cycle),
+                       '{} ({}*2pi/cycle)'.format(ifgd23, cycle),
+                       '{} ({}*2pi/cycle)'.format(ifgd13, cycle), ]
+        if multi_prime and not sbovl:
             titles4.append('Loop (STD={:.2f}rad, bias={:.2f}rad)'.format(rms, bias))
         else:
-            titles4.append('Loop phase (RMS={:.2f}rad)'.format(rms))
+            titles4.append('Loop phase (RMS={:.2f}{})'.format(rms, PHASE_UNIT))
 
-        loop_lib.make_loop_png(unw12, unw23, unw13, loop_ph, png, titles4, cycle)
+        loop_lib.make_loop_png(unw12, unw23, unw13, loop_ph, png, titles4, cycle, is_rad=not sbovl)
 
 
 # %%
@@ -1087,8 +1119,7 @@ def loop_closure_1st_wrapper(i):
     if np.mod(i, 100) == 0:
         print("  {0:3}/{1:3}th loop...".format(i, n_loop), flush=True)
 
-    unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length,
-                                                                            width)
+    unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length, width, suffix=PHASE_SUFFIX)
 
     ## Calculate loop phase and check n bias (2pi*n)
     loop_ph = unw12 + unw23 - unw13
@@ -1097,12 +1128,16 @@ def loop_closure_1st_wrapper(i):
         bias = np.nan
         rms = np.inf
     else:
-        loop_2pin = np.round(np.nanmedian(loop_ph) / (2 * np.pi)) * 2 * np.pi
-        loop_ph = loop_ph - loop_2pin  # unbias 2pi x n
+        if not sbovl:
+            # 2pi*n / median bias removal is only meaningful for phase (rad), not for mm (--sbovl)
+            if not sbovl:
+                # 2pi*n / median bias removal is only meaningful for phase (rad), not for mm (--sbovl)
+                loop_2pin = np.round(np.nanmedian(loop_ph) / (2 * np.pi)) * 2 * np.pi
+                loop_ph = loop_ph - loop_2pin  # unbias 2pi x n
 
-        if multi_prime:
-            bias = np.nanmedian(loop_ph)
-            loop_ph = loop_ph - bias  # unbias inconsistent fraction phase
+                if multi_prime:
+                    bias = np.nanmedian(loop_ph)
+                    loop_ph = loop_ph - bias  # unbias inconsistent fraction phase
 
         rms = np.sqrt(np.nanmean(loop_ph ** 2))
 
@@ -1153,8 +1188,7 @@ def loop_closure_2nd_wrapper(args):
             print("  {0:3}/{1:3}th loop...".format(i, n_loop), flush=True)
 
         ### Read unw
-        unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length,
-                                                                                width)
+        unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length, width, suffix=PHASE_SUFFIX)
 
         ### Skip if bad ifg is included
         if ifgd12 in bad_ifg or ifgd23 in bad_ifg or ifgd13 in bad_ifg:
@@ -1164,12 +1198,14 @@ def loop_closure_2nd_wrapper(args):
         loop_ph = unw12 + unw23 - unw13
 
         if not np.all(np.isnan(loop_ph)):
-            loop_2pin = np.round(np.nanmedian(loop_ph) / (2 * np.pi)) * 2 * np.pi
-            loop_ph = loop_ph - loop_2pin  # unbias 2pi x n
+            if not sbovl:
+                # 2pi*n / median bias removal is only meaningful for phase (rad), not for mm (--sbovl)
+                loop_2pin = np.round(np.nanmedian(loop_ph) / (2 * np.pi)) * 2 * np.pi
+                loop_ph = loop_ph - loop_2pin  # unbias 2pi x n
 
-            if multi_prime:
-                bias = np.nanmedian(loop_ph)
-                loop_ph = loop_ph - bias  # unbias inconsistent fraction phase
+                if multi_prime:
+                    bias = np.nanmedian(loop_ph)
+                    loop_ph = loop_ph - bias  # unbias inconsistent fraction phase
 
         ns_loop_ph1 = ns_loop_ph1 + ~np.isnan(loop_ph)
 
@@ -1177,7 +1213,7 @@ def loop_closure_2nd_wrapper(args):
         loop_ph_sq[np.isnan(loop_ph_sq)] = 0
         loop_ph_rms_points1 = loop_ph_rms_points1 + loop_ph_sq
 
-        ns_bad_loop1 = ns_bad_loop1 + (loop_ph_sq > np.pi ** 2)  # suspected unw error
+        ns_bad_loop1 = ns_bad_loop1 + (loop_ph_sq > nullify_threshold ** 2)  # suspected unw error
     #        ns_bad_loop = ns_bad_loop+(np.abs(loop_ph)>loop_thre)
     ## multiple nan seem to generate RuntimeWarning
 
@@ -1196,8 +1232,7 @@ def loop_closure_3rd_wrapper(i):
         print("  {0:3}/{1:3}th loop...".format(i, n_loop), flush=True)
 
     ### Read unw
-    unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length,
-                                                                            width)
+    unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length, width, suffix=PHASE_SUFFIX)
 
     ### Skip if bad ifg is included
     if ifgd12 in bad_ifg or ifgd23 in bad_ifg or ifgd13 in bad_ifg:
@@ -1212,8 +1247,12 @@ def loop_closure_3rd_wrapper(i):
     ref_unw23 = np.nanmean(unw23[refy1:refy2, refx1:refx2])
     ref_unw13 = np.nanmean(unw13[refy1:refy2, refx1:refx2])
 
-    ## Calculate loop phase taking into account ref phase
-    loop_ph = unw12 + unw23 - unw13 - (ref_unw12 + ref_unw23 - ref_unw13)
+    if sbovl:
+        # sbovl data are mm (not rad): no ref-area compensation
+        loop_ph = unw12 + unw23 - unw13
+    else:
+        ## Calculate loop phase taking into account ref phase
+        loop_ph = unw12 + unw23 - unw13 - (ref_unw12 + ref_unw23 - ref_unw13)
     return np.sqrt(np.nanmean((loop_ph) ** 2))
 
 
@@ -1231,8 +1270,7 @@ def loop_closure_4th_wrapper_NOTUSED(args):
         if np.mod(i, 100) == 0:
             print("  {0:3}/{1:3}th loop...".format(i, n_loop), flush=True)
         ### Read unw
-        unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length,
-                                                                                width)
+        unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length, width, suffix=PHASE_SUFFIX)
         ### Skip if bad ifg is included
         if ifgd12 in bad_ifg_all or ifgd23 in bad_ifg_all or ifgd13 in bad_ifg_all:
             # print('skipping '+ifgd13)
@@ -1282,8 +1320,7 @@ def loop_closure_4th(args, da):
         if np.mod(i, 100) == 0:
             print("  {0:3}/{1:3}th loop...".format(i, n_loop), flush=True)
         ### Read unw
-        unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length,
-                                                                                width)
+        unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length, width, suffix=PHASE_SUFFIX)
         #
         ### Skip if bad ifg is included
         if ifgd12 in bad_ifg_all or ifgd23 in bad_ifg_all or ifgd13 in bad_ifg_all:
@@ -1293,10 +1330,15 @@ def loop_closure_4th(args, da):
         ref_unw12 = np.nanmean(unw12[refy1:refy2, refx1:refx2])
         ref_unw23 = np.nanmean(unw23[refy1:refy2, refx1:refx2])
         ref_unw13 = np.nanmean(unw13[refy1:refy2, refx1:refx2])
-        ## Calculate loop phase taking into account ref phase
-        loop_ph = unw12 + unw23 - unw13 - (ref_unw12 + ref_unw23 - ref_unw13)
+        if sbovl:
+            # sbovl data are mm (not rad): no ref-area compensation
+            loop_ph = unw12 + unw23 - unw13
+        else:
+            ## Calculate loop phase taking into account ref phase
+            loop_ph = unw12 + unw23 - unw13 - (ref_unw12 + ref_unw23 - ref_unw13)
         # once referred to point that is considered ok (high coh == probably no phase bias), check for unw error of ref
-        if nullify_fix_ref:
+        if nullify_fix_ref and not sbovl:
+            # the 2pi phase-ambiguity fix is only meaningful for rad, not for mm (--sbovl)
             # 2026/02 ML: allowing skipping this option, as this would result in aligning to the 'major connected component' that may not be the one we focus on
             peaks, k = np.histogram(loop_ph/2/np.pi, np.arange(-3.5, 4.5, 1)) # searching for k>=-3 to k<=+3 where k is the integer number of phase ambiguity
             loop_ph = loop_ph - round(k[np.argmax(peaks)]+0.1)*(2*np.pi)
@@ -1310,8 +1352,13 @@ def loop_closure_4th(args, da):
         nonan_count = nonan_count + (1 * (~np.isnan(loop_ph)))
         loop_ph[np.isnan(loop_ph)] = 0  # to avoid warning
         ## Summing the phase closure values -> will get average (wrapped) phase
-        loop_ph_wrapped_sum = loop_ph_wrapped_sum + np.angle(np.exp(1j * loop_ph))
-        loop_ph_wrapped_sum_abs = loop_ph_wrapped_sum_abs + np.abs(np.angle(np.exp(1j * loop_ph)))
+        ## (for --sbovl the inputs are mm, not rad: plain (absolute) mean, no phase wrapping)
+        if sbovl:
+            loop_ph_wrapped_sum = loop_ph_wrapped_sum + loop_ph
+            loop_ph_wrapped_sum_abs = loop_ph_wrapped_sum_abs + np.abs(loop_ph)
+        else:
+            loop_ph_wrapped_sum = loop_ph_wrapped_sum + np.angle(np.exp(1j * loop_ph))
+            loop_ph_wrapped_sum_abs = loop_ph_wrapped_sum_abs + np.abs(np.angle(np.exp(1j * loop_ph)))
         is_ok = np.abs(loop_ph) < nullify_threshold
         if nullify_aggressive:
             da.loc[:, :, ifgd12] = np.logical_and(da.loc[:, :, ifgd12], is_ok)
@@ -1331,10 +1378,10 @@ def loop_closure_4th(args, da):
     file = os.path.join(resultsdir, 'loop_ph_avg')
     #np.float32(loop_ph_wrapped_sum/n_loop).tofile(file)
     np.float32(loop_ph_wrapped_sum / nonan_count).tofile(file)
-    title = 'Average phase loop closure error'
+    title = 'Average phase loop closure error ({})'.format(PHASE_UNIT)
     # plot_lib.make_im_png(loop_ph_wrapped_sum_abs/n_loop, file + '.png', cmap_noise_r, title)
     try:
-        plot_lib.make_im_png(loop_ph_avg, file + '.png', cmap_noise_r, title, cbar_label='rad')
+        plot_lib.make_im_png(loop_ph_avg, file + '.png', cmap_noise_r, title, cbar_label=PHASE_UNIT)
     except:
         print('WARNING, loop_ph_avg (without abs) is probably wrong')
     # and create preview only for the abs (for masking)
@@ -1342,9 +1389,9 @@ def loop_closure_4th(args, da):
     #np.float32(loop_ph_wrapped_sum_abs/n_loop).tofile(file)
     loop_ph_avg_abs = np.abs(loop_ph_wrapped_sum_abs / nonan_count) # strange - there are negative values... fixing by abs as probably just numerical issue
     np.float32(loop_ph_avg_abs).tofile(file)
-    title = 'Average phase loop closure error (abs)'
+    title = 'Average phase loop closure error (abs) ({})'.format(PHASE_UNIT)
     #plot_lib.make_im_png(loop_ph_wrapped_sum_abs/n_loop, file + '.png', cmap_noise_r, title)
-    plot_lib.make_im_png(loop_ph_avg_abs, file + '.png', cmap_noise_r, title, cbar_label='rad')
+    plot_lib.make_im_png(loop_ph_avg_abs, file + '.png', cmap_noise_r, title, cbar_label=PHASE_UNIT)
     # for debugging as there are strange high values... very weird..
     file = os.path.join(resultsdir, 'debug_nonan_count')
     np.float32(nonan_count).tofile(file)
@@ -1363,8 +1410,7 @@ def loop_closure_4th(args, da):
         if np.mod(i, 100) == 0:
             print("  {0:3}/{1:3}th loop...".format(i, n_loop), flush=True)
         ### Read unw
-        unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length,
-                                                                                width)
+        unw12, unw23, unw13, ifgd12, ifgd23, ifgd13 = loop_lib.read_unw_loop_ph(Aloop[i, :], ifgdates, ifgdir, length, width, suffix=PHASE_SUFFIX)
         with np.errstate(divide='ignore', invalid='ignore'):
             ratio1 = np.divide(np.array(ns_loop_bad.loc[:, :, ifgd12], dtype=np.float32),
                                np.array(ns_loop_all.loc[:, :, ifgd12], np.float32))
@@ -1393,18 +1439,21 @@ def loop_closure_4th(args, da):
 
 
 def nullify_unw(ifgd, mask):
-    unwfile = os.path.join(ifgdir, ifgd, ifgd + '.unw')
-    unwfile_ori = os.path.join(ifgdir, ifgd, ifgd + '.unw.ori')
-    unwinfile = unwfile
-    if os.path.exists(unwfile_ori):
-        unwinfile = unwfile_ori # this one is to be read for nullification
-    elif save_ori_unw:
-        # copy to ori for backup
-        shutil.copy(unwfile, unwfile_ori)
-        if os.path.exists(unwfile+'.png'):
-            shutil.move(unwfile+'.png', unwfile_ori+'.png')
-        if os.path.exists(unwfile+'.ras'):
-            shutil.move(unwfile+'.ras', unwfile_ori+'.ras')
+    unwfile = os.path.join(ifgdir, ifgd, ifgd + PHASE_SUFFIX)
+    if sbovl:
+        unwinfile = unwfile  # no .ori backup for the sbovl mm file
+    else:
+        unwfile_ori = os.path.join(ifgdir, ifgd, ifgd + '.unw.ori')
+        unwinfile = unwfile
+        if os.path.exists(unwfile_ori):
+            unwinfile = unwfile_ori # this one is to be read for nullification
+        elif save_ori_unw:
+            # copy to ori for backup
+            shutil.copy(unwfile, unwfile_ori)
+            if os.path.exists(unwfile+'.png'):
+                shutil.move(unwfile+'.png', unwfile_ori+'.png')
+            if os.path.exists(unwfile+'.ras'):
+                shutil.move(unwfile+'.ras', unwfile_ori+'.ras')
     if os.path.exists(unwinfile):
         unw = io_lib.read_img(unwinfile, length, width)
         # unw[mask==False]=0  # should be ok but it appears as 0 in preview...
@@ -1418,8 +1467,11 @@ def nullify_unw(ifgd, mask):
             # use LiCSBAS preview generator
             cmap_wrap = cmc.romaO
             cycle = 3
-            plot_lib.make_im_png(np.angle(np.exp(1j * unw / cycle) * cycle), unwpngfile, cmap_wrap,
-                                 unwfile, vmin=-np.pi, vmax=np.pi, cbar=True, cbar_label='rad')
+            if sbovl:
+                plot_lib.make_im_png(unw, unwpngfile, 'viridis', unwfile, cbar=True, cbar_label=PHASE_UNIT)
+            else:
+                plot_lib.make_im_png(np.angle(np.exp(1j * unw / cycle) * cycle), unwpngfile, cmap_wrap,
+                                     unwfile, vmin=-np.pi, vmax=np.pi, cbar=True, cbar_label='rad')
 
 # %% main
 if __name__ == "__main__":

@@ -17,6 +17,20 @@
 
 ## [unreleased] — branch `towards-v3`
 
+### 2026-12-20 (step 12 loop closure: `--sbovl`)
+`licsbas-12-loop-closure` now accepts `--sbovl` to run the loop-closure check
+on an **SBOVL stack** (`yyyymmdd_yyyymmdd.sbovldiff.adf.mm`, unit **mm**):
+- thresholds default to **mm** in that mode (unless the user sets them):
+  `-l` -> **50 mm** (was 1.5 rad), `--nullify_threshold` -> **100 mm** (was pi rad);
+- no 2pi*n / median debias, no ref-area compensation (only meaningful for rad):
+  `loop_ph_avg` / `loop_ph_avg_abs` are the plain (average) absolute loop closure
+  error **in mm** (no phase wrapping);
+- previews and color bar labels use `mm`; `loop_lib.make_loop_png` gained
+  `is_rad=False` (no wrapping, data-based limits); `loop_lib.read_unw_loop_ph`
+  gained `suffix=` (default `.unw`);
+- with `--nullify_aggressive` the (preliminary) ref area is never nullified.
+New tests: `tests/test_step12_sbovl.py` (3). Full suite: **99 passed, 2 skipped**.
+
 ### 2026-12-20 (02op_phasebias: start/end from the pair list)
 `licsbas-02op-phasebias` now **derives the `start`/`end` acquisition dates
 in the generated `config.txt` from the dataset**: the first date of the
