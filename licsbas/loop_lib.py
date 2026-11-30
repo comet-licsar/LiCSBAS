@@ -86,7 +86,7 @@ def make_loop_matrix(ifgdates):
 
 
 #%%
-def read_unw_loop_ph(Aloop1, ifgdates, ifgdir, length, width, bad_ifg=[]):
+def read_unw_loop_ph(Aloop1, ifgdates, ifgdir, length, width, bad_ifg=[], suffix='.unw'):
     ### Find index of ifg
     ix_ifg12, ix_ifg23 = np.where(Aloop1 == 1)[0]
     ix_ifg13 = np.where(Aloop1 == -1)[0][0]
@@ -95,13 +95,13 @@ def read_unw_loop_ph(Aloop1, ifgdates, ifgdir, length, width, bad_ifg=[]):
     ifgd13 = ifgdates[ix_ifg13]
 
     ### Read unw data
-    unw12file = os.path.join(ifgdir, ifgd12, ifgd12+'.unw')
+    unw12file = os.path.join(ifgdir, ifgd12, ifgd12+suffix)
     unw12 = io_lib.read_img(unw12file, length, width)
     unw12[unw12 == 0] = np.nan # Fill 0 with nan
-    unw23file = os.path.join(ifgdir, ifgd23, ifgd23+'.unw')
+    unw23file = os.path.join(ifgdir, ifgd23, ifgd23+suffix)
     unw23 = io_lib.read_img(unw23file, length, width)
     unw23[unw23 == 0] = np.nan # Fill 0 with nan
-    unw13file = os.path.join(ifgdir, ifgd13, ifgd13+'.unw')
+    unw13file = os.path.join(ifgdir, ifgd13, ifgd13+suffix)
     unw13 = io_lib.read_img(unw13file, length, width)
     unw13[unw13 == 0] = np.nan # Fill 0 with n
 
@@ -123,7 +123,7 @@ def identify_bad_ifg(bad_ifg_cand, good_ifg):
 
 
 #%%
-def make_loop_png(unw12, unw23, unw13, loop_ph, png, titles4, cycle):
+def make_loop_png(unw12, unw23, unw13, loop_ph, png, titles4, cycle, is_rad=True):
     #cmap_wrap = tools_lib.get_cmap('SCM.romaO')
     #cmap_loop = tools_lib.get_cmap('SCM.vik')
     cmap_wrap = tools_lib.get_cmap('cmc.romaO')
@@ -146,11 +146,23 @@ def make_loop_png(unw12, unw23, unw13, loop_ph, png, titles4, cycle):
     ### Plot
     fig = plt.figure(figsize = (figsize_x, figsize_y))
 
+    ### Plot limits: fixed +-pi for rad; data percentiles for mm (--sbovl)
+    if is_rad:
+        vmin, vmax = -np.pi, np.pi
+    else:
+        allvals = np.concatenate([d[np.isfinite(d)] for d in (unw12, unw23, unw13, loop_ph)])
+        vmin, vmax = np.percentile(allvals, [2, 98]).astype(float)
+        if vmax - vmin <= 0:
+            vmin, vmax = vmin - 1.0, vmax + 1.0
+
     ## 3 ifgs
     for i in range(3):
-        data_wrapped = np.angle(np.exp(1j*(data[i]/cycle))*cycle)
+        if is_rad:
+            data_plt = np.angle(np.exp(1j*(data[i]/cycle))*cycle)
+        else:
+            data_plt = data[i]
         ax = fig.add_subplot(2, 2, i+1) #index start from 1
-        im = ax.imshow(data_wrapped, vmin=-np.pi, vmax=+np.pi, cmap=cmap_wrap,
+        im = ax.imshow(data_plt, vmin=vmin, vmax=vmax, cmap=cmap_wrap,
                   interpolation='nearest')
         ax.set_title('{}'.format(titles4[i]))
         ax.set_xticklabels([])
@@ -160,7 +172,7 @@ def make_loop_png(unw12, unw23, unw13, loop_ph, png, titles4, cycle):
 
     ## loop phase
     ax = fig.add_subplot(2, 2, 4) #index start from 1
-    im = ax.imshow(loop_ph, vmin=-np.pi, vmax=+np.pi, cmap=cmap_loop,
+    im = ax.imshow(loop_ph, vmin=vmin, vmax=vmax, cmap=cmap_loop,
               interpolation='nearest')
     ax.set_title('{}'.format(titles4[3]))
     ax.set_xticklabels([])

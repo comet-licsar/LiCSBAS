@@ -17,6 +17,70 @@
 
 ## [unreleased] — branch `towards-v3`
 
+### 2026-12-20 (step 15: `--interactive` threshold selection)
+`licsbas-15-mask-ts` gains an **optional, experimental `--interactive` mode**:
+instead of applying the fixed thresholds, it opens the *mask_ts.png* layout
+(`vel.mskd` / `vel` / `mask` + one panel per noise index) in a **live matplotlib
+window** with a **threshold slider + live value** per noise index; every change
+re-plots the mask, the masked velocity and the index panels. **Apply** continues
+with the chosen thresholds, **Cancel** aborts (nothing written). Works in a
+terminal with a GUI or in a Jupyter notebook with an event-capable backend
+(e.g. `%matplotlib qt`; the module no longer force-overrides the kernel
+backend). Not wired into the batch chains (interactive use only). Internals:
+mask computation extracted to `make_mask()`; new
+`interactive_threshold_picker()` + `_ensure_interactive_backend()` (clear error
+when no usable backend). New tests: `tests/test_step15_interactive.py` (5).
+Also: SKILL.md now states explicitly that **both batch mechanisms
+(`batch_LiCSBAS.sh` + `licsbas/batch.py`) are maintained in parallel**; and the
+TS tutorial (`tutorial/tutorial_1.ipynb`, via the master) gets the optional
+"interactive mask" cell right after the step-1-5 (mask) cells.
+Full suite: **104 passed, 2 skipped**.
+
+### 2026-12-20 (step 12 loop closure: `--sbovl`)
+`licsbas-12-loop-closure` now accepts `--sbovl` to run the loop-closure check
+on an **SBOVL stack** (`yyyymmdd_yyyymmdd.sbovldiff.adf.mm`, unit **mm**):
+- thresholds default to **mm** in that mode (unless the user sets them):
+  `-l` -> **50 mm** (was 1.5 rad), `--nullify_threshold` -> **100 mm** (was pi rad);
+- no 2pi*n / median debias, no ref-area compensation (only meaningful for rad):
+  `loop_ph_avg` / `loop_ph_avg_abs` are the plain (average) absolute loop closure
+  error **in mm** (no phase wrapping);
+- previews and color bar labels use `mm`; `loop_lib.make_loop_png` gained
+  `is_rad=False` (no wrapping, data-based limits); `loop_lib.read_unw_loop_ph`
+  gained `suffix=` (default `.unw`);
+- with `--nullify_aggressive` the (preliminary) ref area is never nullified.
+New tests: `tests/test_step12_sbovl.py` (3). Full suite: **99 passed, 2 skipped**.
+
+### 2026-12-20 (02op_phasebias: start/end from the pair list)
+`licsbas-02op-phasebias` now **derives the `start`/`end` acquisition dates
+in the generated `config.txt` from the dataset**: the first date of the
+*first* pair in `-i` (e.g. first pair `20200505_20210101` → `start=20200505`)
+and the last date of the *last* pair (e.g. `20241230_20250120` →
+`end=20250120`). Explicit `--start`/`--end` still override; if no
+`yyyymmdd_yyyymmdd` entries are found it errors and asks for `--start/--end`.
+`main(argv)` now accepts both `["prog", ...]` and `["-i", ...]` calling
+conventions. New tests: `tests/test_02op_phasebias.py` (4, stubbed — no
+`phasebias` install needed). Full suite: **96 passed, 2 skipped**.
+
+### 2026-12-20 (NISAR step rename + slc.mli.par + “Output files” in -h)
+- The NISAR download step is renamed to follow the “01 get geotiff” family
+  convention: `licsbas/steps/_01_get_geotiff_nisar.py`, entry point
+  `licsbas-01-get-geotiff-nisar`, wrapper `bin/LiCSBAS01_get_geotiff_NISAR.py`
+  (next to `LiCSBAS01_get_geotiff.py` / `LiCSBAS01_get_geotiff_ALOS.py`).
+  All references (batch, docs, tutorial, examples, tests, SKILL) updated.
+- The step now documents the **output data structure** in its docstring
+  (`NISAR_GUNW/<frame>/*.h5` + the `GEOC/` GeoTIFF layout of
+  `nisar2geoc`), and prints it as an “Output files” section in `-h`
+  (RawDescription epilog), like the other step-01 scripts.
+- **`licsbas-nisar2geoc` now writes `slc.mli.par`** into `GEOC/`
+  (`radar_frequency: <Hz>` for band A/B from `-f`; `center_time` when the
+  product provides it). Previously the NISAR route produced no `slc.mli.par`,
+  but downstream steps (03 GACOS, 130/132) derive the wavelength from
+  `radar_frequency` there — this closes that gap.
+- Step rewritten against the real `lisar_extra` API (`lisar_extra` top-level
+  `nisar_data` + `lics_proc_tools`, `get_asf_session().get(..., stream=True)`
+  streaming, `sizeMB` filter with `--max`); re-runs skip existing products;
+  `--dry_run` only reports. Tests stub this API exactly (`tests/test_nisar_step.py`).
+
 ### 2026-12-20 (NISAR: GUNW-only + frame handling; portrait flowcharts)
 **NISAR data access is now GUNW-only.** LiCSBAS does not use GSLC products, so
 GSLC support was **removed entirely** from the NISAR chain: `nisar2geoc -E`
