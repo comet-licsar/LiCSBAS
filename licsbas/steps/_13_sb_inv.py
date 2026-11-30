@@ -281,6 +281,10 @@ def main(argv=None):
                 ignore_nullification = True
             elif o == '--n_unw_r_thre':
                 n_unw_r_thre = float(a)
+                if n_unw_r_thre == 0.0:
+                    print('Disabling the n_unw_r_thre option')
+                    # needs to be not zero, so...
+                    n_unw_r_thre = 0.0001
             elif o == '--keep_incfile':
                 keep_incfile = True
             elif o == '--inv_alg':
