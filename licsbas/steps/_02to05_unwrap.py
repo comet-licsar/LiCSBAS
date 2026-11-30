@@ -39,6 +39,7 @@ Outputs in GEOCmlX[GACOS][clip]:
  - hgt[.png] (if input exists)
  - [E|N|U].geo (if input exists)
  - [GACOS_info2.png / GACOS_info2.txt] (if --gacos: per-pair STD before/after GACOS correction)
+ - [corrections.txt] (if --gacos: records applied correction names)
 
 =====
 Usage
@@ -486,6 +487,10 @@ def main(argv=None):
                 plot_gacos_corrections(outdir, os.path.join(workdir, 'GACOS'), ml, cliparea_geo, nproc)
             except Exception as ex:
                 print('WARNING: GACOS correction plotting failed: {}'.format(ex))
+
+    if gacoscorr:
+        with open(os.path.join(outdir, 'corrections.txt'), 'w') as f:
+            f.write('gacos\n')
 
     #%% Finish
     elapsed_time = time.time()-start

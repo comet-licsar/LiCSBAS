@@ -28,6 +28,7 @@ Outputs in GEOCml*ERA5/
  - ERA5_info.png : Correlation diagram of STD between before and after
  - no_ERA5_ifg.txt : List of removed ifg because no ERA5 data available
  - no_ERA5_im.txt  : List of images with no available ERA5 data
+ - corrections.txt : Applied correction names (includes "era5")
  - sltd/
    - yyyymmdd.icams.sltd.geo : Slantrange tropospheric delay in rad
  - other files needed for following time series analysis
@@ -367,6 +368,9 @@ def main(argv=None):
         if not os.path.isdir(file): #not copy directory, only file
             print('Copy {}'.format(os.path.basename(file)), flush=True)
             shutil.copy(file, out_dir)
+
+    with open(os.path.join(out_dir, 'corrections.txt'), 'w') as f:
+        f.write('era5\n')
     
     
     #%% Finish

@@ -2,7 +2,6 @@
 """
 This script applies tide, iono, and gacos corrections at cumulative level (all optional) and calculates STD reduction diagnostics
 for LiCSBAS13 results.
-Careful, at this moment it does not check whether GACOS was already removed..
 
 ===============
 Input & output files
@@ -27,11 +26,25 @@ Usage
 LiCSBAS131_corrections.py -t TS_GEOCml10 [--tide] [--iono] [--gacos] [--nomask] [--sbovl]
 
  -t        Path to the TS_GEOCml* directory.
- --tide    Apply solid Earth tide correction.
- --iono    Apply ionospheric correction.
- --gacos   Apply GACOS/sltd correction if sltd exists in cum.h5 (note, sltd might be from other tropo correction).
+ --tide    Apply solid Earth tide correction. Requires the sibling TIDES/ folder.
+ --iono    Apply ionospheric correction. Requires the sibling IONO/ folder.
+ --gacos   Apply GACOS/sltd correction. Requires the sibling GACOS/ folder.
  --nomask  Do not use results/mask for STD statistics.
  --sbovl   Flag if this is related to BOI data (will be auto-identified in the next release)
+
+Correction data are read from the TIDES/, IONO/, and GACOS/ folders next to
+TS_GEOCml*/ (e.g. FRAME/TIDES, FRAME/IONO, FRAME/GACOS). The requested folder
+must exist; individual missing date TIFFs are allowed and handled by the
+correction loader.
+
+If info/11corrections.txt contains "gacos", the interferograms were already
+GACOS-corrected during unwrapping. With --gacos, this step loads the GACOS
+cumulative data into cum.h5 and adds it to cum_orig to restore the
+uncorrected-original layer, but does not subtract it from cum a second time.
+The corrected cum layer is kept as-is apart from any other requested
+corrections. Applied correction names are recorded in the cum dataset
+attribute applied_corrections and info/13corrections.txt (one correction per
+line; "era5" records ERA5 correction from step 03).
 
 Notes
 =====
@@ -282,6 +295,41 @@ def save_std_report(tsadir, stats_rows):
     print(f"STD reduction report saved: {outfile}", flush=True)
 
 
+def _read_correction_names(path):
+    if not os.path.isfile(path):
+        return []
+    with open(path) as f:
+        return [line.strip().lower() for line in f if line.strip()]
+
+
+def _ordered_correction_names(names):
+    order = {"tide": 0, "iono": 1, "gacos": 2, "era5": 3}
+    return sorted(set(names), key=lambda name: (order.get(name, len(order)), name))
+
+
+def _read_h5_correction_names(dataset):
+    value = dataset.attrs.get("applied_corrections", [])
+    if isinstance(value, (str, bytes, np.bytes_)):
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        try:
+            import json
+            decoded = json.loads(value)
+            return [str(name).lower() for name in decoded]
+        except (ValueError, TypeError):
+            return [item.strip().lower() for item in value.split(",") if item.strip()]
+    return [
+        item.decode("utf-8").lower() if isinstance(item, bytes) else str(item).lower()
+        for item in np.asarray(value).reshape(-1)
+    ]
+
+
+def _write_correction_names(info_file, corrections):
+    with open(info_file, "w") as f:
+        for correction in corrections:
+            f.write(correction + "\n")
+
+
 #%% Main
 
 def main(argv=None):
@@ -346,17 +394,28 @@ def main(argv=None):
             raise Usage("No {} dir exists!".format(tsadir))
         elif not os.path.exists(os.path.join(tsadir, cumname)):
             raise Usage("No {} exists in {}!".format(cumname, tsadir))
+        if sbovl and gacos:
+            print('disabling GACOS since you work with sbovl data')
+            gacos = False
+        frame_dir = os.path.dirname(os.path.abspath(tsadir))
+        required_dirs = []
+        if tide:
+            required_dirs.append("TIDES")
+        if iono:
+            required_dirs.append("IONO")
+        if gacos:
+            required_dirs.append("GACOS")
+        for dirname in required_dirs:
+            correction_dir = os.path.join(frame_dir, dirname)
+            if not os.path.isdir(correction_dir):
+                raise Usage("Option for {} was given, but required folder {} does not exist."
+                            .format(dirname, correction_dir))
 
     except Usage as err:
         print("\nERROR:", file=sys.stderr, end="")
         print("  " + str(err.msg), file=sys.stderr)
         print("\nFor help, use -h or --help.\n", file=sys.stderr)
         return 2
-
-    if sbovl:
-        if gacos:
-            print('disabling GACOS since you work with sbovl data')
-            gacos = False
 
     #%% Directory and file setting
     tsadir = os.path.abspath(tsadir)
@@ -370,6 +429,12 @@ def main(argv=None):
 
     ref13file = os.path.join(infodir, "13ref.txt")
     ref12file = os.path.join(infodir, "12ref.txt")
+    input_corrections = _read_correction_names(
+        os.path.join(infodir, "11corrections.txt"))
+    previous_corrections = _ordered_correction_names(
+        _read_correction_names(os.path.join(infodir, "13corrections.txt")))
+    gacos_preapplied = "gacos" in input_corrections
+    gacos_restored_to_orig = set()
 
     if not os.path.exists(ref13file):
         raise Usage(f"No 13ref.txt exists in {infodir}")
@@ -382,9 +447,27 @@ def main(argv=None):
     cumh5 = h5.File(cumfile, "r")
 
     imdates = cumh5["imdates"][()].astype(str).tolist()
+    cum_current = cumh5["cum"][()]
+    h5_corrections = _read_h5_correction_names(cumh5["cum"])
+    if not previous_corrections:
+        previous_corrections = _ordered_correction_names(h5_corrections)
 
-    # Use cum_orig if it already exists, so repeated runs always start from original data
-    if "cum_orig" in cumh5:
+    # Keep the pre-correction cumulative as the starting point for ordinary inputs.
+    if gacos_preapplied:
+        print("Input interferograms were already GACOS-corrected.", flush=True)
+        cum_org = cum_current.copy()
+        if "cum_orig" in cumh5:
+            cum_org_backup = cumh5["cum_orig"][()]
+            restored_attr = cumh5["cum_orig"].attrs.get("restored_corrections", [])
+            if isinstance(restored_attr, (str, bytes, np.bytes_)):
+                restored_attr = [restored_attr]
+            gacos_restored_to_orig = {
+                item.decode("utf-8").lower() if isinstance(item, bytes) else str(item).lower()
+                for item in np.asarray(restored_attr).reshape(-1)
+            }
+        else:
+            cum_org_backup = cum_current.copy()
+    elif "cum_orig" in cumh5:
         print(f"cum_orig already exists in {cumfile}; using existing original cumulative.", flush=True)
         cum_org = cumh5["cum_orig"][()]
         cum_org_backup = cum_org.copy()
@@ -399,9 +482,13 @@ def main(argv=None):
             cumh5.close()
             if LTS:
                 if sbovl:
-                    correct_cum_from_tifs(cumfile, 'TIDES', 'tide.geo.azi.tif', 1000, directcorrect=False, sbovl=sbovl, newcumname='tide')
+                    correct_cum_from_tifs(
+                        cumfile, os.path.join(frame_dir, "TIDES"), "tide.geo.azi.tif",
+                        1000, directcorrect=False, sbovl=sbovl, newcumname="tide")
                 else:
-                    correct_cum_from_tifs(cumfile, 'TIDES', 'tide.geo.tif', 1000, directcorrect=False, sbovl=sbovl, newcumname='tide')
+                    correct_cum_from_tifs(
+                        cumfile, os.path.join(frame_dir, "TIDES"), "tide.geo.tif",
+                        1000, directcorrect=False, sbovl=sbovl, newcumname="tide")
                 cumh5 = h5.File(cumfile, "r")
             else:
                 raise Usage("Option --tide was given, but dataset 'tide' does not exist in "+cumfile)
@@ -414,9 +501,14 @@ def main(argv=None):
             cumh5.close()
             if LTS:
                 if sbovl:
-                    correct_cum_from_tifs(cumfile, 'IONO', 'geo.iono.sTECA.tif', 14000, directcorrect=False, sbovl=sbovl, newcumname='iono')
+                    correct_cum_from_tifs(
+                        cumfile, os.path.join(frame_dir, "IONO"), "geo.iono.sTECA.tif",
+                        14000, directcorrect=False, sbovl=sbovl, newcumname="iono")
                 else:
-                    correct_cum_from_tifs(cumfile, 'IONO', 'geo.iono.tif', 55.465/(4*np.pi), directcorrect=False, sbovl=sbovl, newcumname='iono')
+                    correct_cum_from_tifs(
+                        cumfile, os.path.join(frame_dir, "IONO"), "geo.iono.tif",
+                        55.465/(4*np.pi), directcorrect=False, sbovl=sbovl,
+                        newcumname="iono")
                 cumh5 = h5.File(cumfile, "r")
             else:
                 raise Usage("Option --iono was given, but dataset 'iono' does not exist in "+cumfile)
@@ -428,7 +520,10 @@ def main(argv=None):
         if "sltd" not in cumh5:
             cumh5.close()
             if LTS:
-                correct_cum_from_tifs(cumfile, 'GACOS', 'sltd.geo.tif', -55.465/(4*np.pi), directcorrect=False, sbovl=sbovl, newcumname='sltd')
+                correct_cum_from_tifs(
+                    cumfile, os.path.join(frame_dir, "GACOS"), "sltd.geo.tif",
+                    -55.465/(4*np.pi), directcorrect=False, sbovl=sbovl,
+                    newcumname="sltd")
                 cumh5 = h5.File(cumfile, "r")
             else:
                 raise Usage("Option --gacos was given, but dataset 'sltd' does not exist in "+cumfile)
@@ -478,6 +573,21 @@ def main(argv=None):
             )
             gacos_org[gacos_allnan, :, :] = 0.0
 
+    restore_gacos_in_orig = (
+        gacos_preapplied and gacos and "gacos" not in gacos_restored_to_orig)
+    if restore_gacos_in_orig:
+        gacos_for_restore = np.where(np.isfinite(gacos_org), gacos_org, 0.0)
+        cum_org_backup = cum_org_backup + gacos_for_restore
+        gacos_restored_to_orig.add("gacos")
+        print("Adding GACOS back to cum_orig; cum remains GACOS-corrected.", flush=True)
+
+    apply_tide = tide and not (gacos_preapplied and "tide" in previous_corrections)
+    apply_iono = iono and not (gacos_preapplied and "iono" in previous_corrections)
+    apply_gacos = gacos and not gacos_preapplied
+    if gacos_preapplied and gacos:
+        print("GACOS data will be stored in cum.h5 but not subtracted from cum again.",
+              flush=True)
+
     #%% Mask for STD diagnostics
     if maskflag:
         maskfile = os.path.join(resultsdir, "mask")
@@ -518,7 +628,7 @@ def main(argv=None):
         label="cum_org"
     )
 
-    if tide:
+    if apply_tide:
         refpoint_tide = get_refpoint_ts(
             tide_org,
             ref13y1,
@@ -530,7 +640,7 @@ def main(argv=None):
     else:
         refpoint_tide = None
 
-    if iono:
+    if apply_iono:
         refpoint_iono = get_refpoint_ts(
             iono_org,
             ref13y1,
@@ -542,7 +652,7 @@ def main(argv=None):
     else:
         refpoint_iono = None
 
-    if gacos:
+    if apply_gacos:
         refpoint_gacos = get_refpoint_ts(
             gacos_org,
             ref13y1,
@@ -558,13 +668,13 @@ def main(argv=None):
     for i in range(n_im):
         cum_org[i, :, :] -= refpoint_cum_org[i]
 
-        if tide:
+        if apply_tide:
             tide_org[i, :, :] -= refpoint_tide[i]
 
-        if iono:
+        if apply_iono:
             iono_org[i, :, :] -= refpoint_iono[i]
 
-        if gacos:
+        if apply_gacos:
             gacos_org[i, :, :] -= refpoint_gacos[i]
 
     # This is referenced cumulative before correction
@@ -577,7 +687,7 @@ def main(argv=None):
     print("\nSTD reduction diagnostics:", flush=True)
 
     # Tide correction
-    if tide:
+    if apply_tide:
         cum_before_tide = cum_org.copy()
         cum_after_tide = cum_org - tide_org
 
@@ -600,7 +710,7 @@ def main(argv=None):
         cum_org = cum_after_tide
 
     # Iono correction
-    if iono:
+    if apply_iono:
         cum_before_iono = cum_org.copy()
 
         cum_after_iono = cum_org - iono_org
@@ -624,7 +734,7 @@ def main(argv=None):
         cum_org = cum_after_iono
 
     # GACOS/sltd correction
-    if gacos:
+    if apply_gacos:
         cum_before_gacos = cum_org.copy()
 
         # Usually sltd is a delay correction to remove.
@@ -663,6 +773,18 @@ def main(argv=None):
     #%% Save original and corrected cumulative into cum.h5
 
     print(f"\nWriting original and corrected cumulative datasets to {cumfile} ...", flush=True)
+    if gacos_preapplied:
+        applied_corrections = _ordered_correction_names(
+            previous_corrections + input_corrections
+            + (["tide"] if tide else [])
+            + (["iono"] if iono else [])
+            + (["gacos"] if gacos else []))
+    else:
+        applied_corrections = _ordered_correction_names(
+            input_corrections
+            + (["tide"] if apply_tide else [])
+            + (["iono"] if apply_iono else [])
+            + (["gacos"] if apply_gacos else []))
 
     with h5.File(cumfile, "r+") as f:
 
@@ -674,20 +796,36 @@ def main(argv=None):
                 compression="gzip"
             )
             print("Created cum_orig = original uncorrected cumulative", flush=True)
+        elif restore_gacos_in_orig:
+            f["cum_orig"][...] = cum_org_backup.astype("float32")
+            print("Updated cum_orig with the GACOS correction to restore the original layer.",
+                  flush=True)
         else:
             print("cum_orig already exists; keeping existing original cumulative", flush=True)
+
+        if gacos_restored_to_orig:
+            f["cum_orig"].attrs["restored_corrections"] = np.asarray(
+                _ordered_correction_names(gacos_restored_to_orig),
+                dtype=h5.string_dtype("utf-8"))
 
         # Replace cum with corrected cumulative
         if "cum" in f:
             del f["cum"]
 
-        f.create_dataset(
+        cum_dataset = f.create_dataset(
             "cum",
             data=cum_org.astype("float32"),
             compression="gzip"
         )
+        cum_dataset.attrs["applied_corrections"] = np.asarray(
+            applied_corrections, dtype=h5.string_dtype("utf-8"))
 
         print("Updated cum = corrected cumulative", flush=True)
+
+    _write_correction_names(os.path.join(infodir, "13corrections.txt"),
+                            applied_corrections)
+    print("Applied corrections recorded: {}".format(
+        ", ".join(applied_corrections) if applied_corrections else "none"), flush=True)
 
     #%% Finish
     elapsed_time = time.time() - start

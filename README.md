@@ -24,6 +24,7 @@ step reference, batch options) now lives in the [docs](docs/) — starting with
 ```bash
 git clone --depth 1 --single-branch -b towards-v3 https://github.com/comet-licsar/LiCSBAS.git
 cd LiCSBAS
+# git pull                   # to update to the latest revision
 pip install .                # or: pip install .[all] for every optional extra
 source bashrc_LiCSBAS.sh     # this is to set up paths to the bash scripts (bin directory)
 # echo "source $(pwd)/bashrc_LiCSBAS.sh >> ~/.bashrc"  # this is to set up the paths permamently (OS Linux, maybe Mac as well?)

@@ -245,6 +245,21 @@ def _ensure_interactive_backend(candidates=None):
                 'None usable was found here - run without --interactive instead.')
 
 
+_INTEGER_THRESHOLD_NAMES = {'n_unw', 'n_ifg_noloop', 'n_gap', 'n_gap_merged'}
+
+
+def _normalise_interactive_threshold(name, value):
+    if name in _INTEGER_THRESHOLD_NAMES:
+        return int(round(value))
+    return round(float(value), 2)
+
+
+def _format_interactive_data_limit(name, value):
+    if name in _INTEGER_THRESHOLD_NAMES:
+        return '{:d}'.format(int(round(value)))
+    return '{:.2f}'.format(value)
+
+
 def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel, bool_nan,
                                  mask_pt_initial, n_pt_all, vmin=None, vmax=None,
                                  ref12area=None, ref13area=None, cmap_vel=None, n_im=None,
@@ -262,7 +277,7 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
     """
     from matplotlib import gridspec
     from matplotlib.patches import Rectangle
-    from matplotlib.widgets import Slider, Button
+    from matplotlib.widgets import Slider, RangeSlider, Button
 
     if cmap_vel is None:
         cmap_vel = cmc.roma.reversed()
@@ -272,18 +287,35 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
     ncols = max(3, n)
 
     ### vel color limits
-    if not vmin:
+    auto_vmin, auto_vmax = vmin is None, vmax is None
+    if vmin is None:
         with np.errstate(invalid='ignore'):
             vmin = np.nanpercentile(vel, 1)
         if np.isnan(vmin):
             vmin = 0.0
         vmin = float(vmin)
-    if not vmax:
+    if vmax is None:
         with np.errstate(invalid='ignore'):
             vmax = np.nanpercentile(vel, 99)
         if np.isnan(vmax):
             vmax = vmin + 1.0
         vmax = float(vmax)
+    if vmin >= vmax:
+        if auto_vmin or auto_vmax:
+            vmax = vmin + 1.0
+        else:
+            raise ValueError('vmin must be less than vmax for the interactive velocity display')
+
+    finite_vel = vel[np.isfinite(vel)]
+    if finite_vel.size:
+        vel_slider_min = min(float(np.min(finite_vel)), vmin, vmax)
+        vel_slider_max = max(float(np.max(finite_vel)), vmin, vmax)
+    else:
+        vel_slider_min, vel_slider_max = vmin, vmax
+    if vel_slider_min == vel_slider_max:
+        pad = max(abs(vel_slider_min), 1.0) * 1e-6
+        vel_slider_min -= pad
+        vel_slider_max += pad
 
     def _mk_mask(thre):
         mask_pt = np.ones_like(vel)[~bool_nan]
@@ -303,19 +335,38 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
         vel_mskd[mask==0] = np.nan
         return mask, vel_mskd
 
-    state = {'thre': {nm: float(thre_dict[nm]) for nm in names}, 'applied': wait}
+    slider_limits = {}
+    initial_thresholds = {}
+    for name in names:
+        values = data_dict[name][~bool_nan]
+        values = values[np.isfinite(values)]
+        if not values.size:
+            raise ValueError('No finite values available for interactive threshold {}'.format(name))
+        lo, hi = float(np.min(values)), float(np.max(values))
+        if lo == hi:
+            pad = max(abs(lo), 1.0) * 1e-6
+            slider_lo, slider_hi = lo - pad, hi + pad
+        else:
+            slider_lo, slider_hi = lo, hi
+        threshold = float(thre_dict[name])
+        initial_thresholds[name] = _normalise_interactive_threshold(
+            name, min(max(threshold, lo), hi))
+        slider_limits[name] = (slider_lo, slider_hi, lo, hi, lo == hi)
+
+    state = {'thre': initial_thresholds, 'applied': wait}
     if wait:
         state['applied'] = False
     else:
         state['applied'] = True
     mask0, vel_mskd0 = _mk_mask(state['thre'])
 
-    fig = plt.figure(figsize=(max(9.0, 1.5*ncols + 2), 13))
-    gs = gridspec.GridSpec(5, ncols, figure=fig, height_ratios=[2, 2, 0.7, 0.3, 0.35])
+    fig = plt.figure(figsize=(max(12.0, 1.5*ncols + 2), 13))
+    gs = gridspec.GridSpec(
+        7, ncols, figure=fig,
+        height_ratios=[2.6, 2.1, 0.16, 0.5, 0.18, 0.18, 0.35])
 
     def _panel(ax, data, title, vmin_n, vmax_n, cmap, refarea=None, refcolor='black'):
         im = ax.imshow(data, vmin=vmin_n, vmax=vmax_n, cmap=cmap, interpolation='nearest')
-        fig.colorbar(im, ax=ax)
         ax.set_title(title, fontsize=9)
         ax.set_xticklabels([])
         ax.set_yticklabels([])
@@ -329,13 +380,22 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
                                    edgecolor=refcolor, linewidth=lw))
         return im
 
-    ### Top row: vel.mskd / vel / mask
-    ax_vmskd = fig.add_subplot(gs[0, 0])
-    ax_vel = fig.add_subplot(gs[0, 1])
-    ax_mask = fig.add_subplot(gs[0, 2])
-    im_vmskd = _panel(ax_vmskd, vel_mskd0, 'vel.mskd', vmin, vmax, cmap_vel, ref13area, 'black')
-    _panel(ax_vel, vel, 'vel', vmin, vmax, cmap_vel, ref13area, 'black')
+    ### Top row: mask / vel / vel.mskd, with the velocity colorbar shared.
+    top_gs = gs[0, :].subgridspec(
+        1, 5, width_ratios=[0.95, 0.95, 0.95, 0.06, 0.36], wspace=0.28)
+    ax_mask = fig.add_subplot(top_gs[0, 0])
+    ax_vel = fig.add_subplot(top_gs[0, 1])
+    ax_vmskd = fig.add_subplot(top_gs[0, 2])
     im_mask = _panel(ax_mask, mask0, 'mask', 0, 1, cmap_noise, ref13area, 'black')
+    im_vel = _panel(ax_vel, vel, 'vel', vmin, vmax, cmap_vel, ref13area, 'black')
+    im_vmskd = _panel(ax_vmskd, vel_mskd0, 'vel.mskd', vmin, vmax, cmap_vel, ref13area, 'black')
+    vel_cax = fig.add_subplot(top_gs[0, 3])
+    vel_cbar = fig.colorbar(im_vmskd, cax=vel_cax, orientation='vertical')
+    vel_cbar.set_label('mm/year')
+    limit_ax = fig.add_subplot(top_gs[0, 4])
+    vel_range_slider = RangeSlider(
+        limit_ax, 'vmin / vmax', vel_slider_min, vel_slider_max,
+        valinit=(vmin, vmax), valfmt='%.2f', orientation='vertical')
     if ref12area is not None:
         rx1, rx2, ry1, ry2 = ref12area
         ax_mask.add_patch(Rectangle((rx1-0.5, ry1-0.5), rx2-rx1, ry2-ry1, fill=False,
@@ -363,27 +423,40 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
         else:
             ref_a, ref_c = None, None
         ax_i = fig.add_subplot(gs[1, i])
-        im_i = _panel(ax_i, disp, '{} {}({})'.format(name, units[i], state['thre'][name]),
+        panel_title = '{} {}'.format(name, units[i]).strip()
+        im_i = _panel(ax_i, disp, panel_title,
                       vmin_n, vmax_n, cmap_n, ref_a, ref_c)
 
-        ### slider range: at least 2x the initial thre, and up to the data 99p
-        vals = disp[np.isfinite(disp)]
-        p99 = float(np.percentile(vals, 99)) if vals.size else float(state['thre'][name])
-        hi = max(2.0*state['thre'][name], p99, state['thre'][name]*1.001)
+        cax = fig.add_subplot(gs[2, i])
+        fig.colorbar(im_i, cax=cax, orientation='horizontal')
 
-        sax = fig.add_subplot(gs[2, i])
-        slider = Slider(sax, name, 0.0, hi, valinit=state['thre'][name],
-                        valfmt='%.6g', valstep=(hi/2000.0) if hi > 0 else 0.01)
+        slider_lo, slider_hi, data_lo, data_hi, constant_data = slider_limits[name]
+        sax = fig.add_subplot(gs[3, i])
+        valstep = 1 if name in _INTEGER_THRESHOLD_NAMES else 0.01
+        slider = Slider(sax, '', slider_lo, slider_hi, valinit=state['thre'][name],
+                        valfmt='%.0f' if name in _INTEGER_THRESHOLD_NAMES else '%.2f',
+                        valstep=valstep)
+        slider.valtext.set_visible(False)
+        if constant_data:
+            slider.set_active(False)
 
-        lax = fig.add_subplot(gs[3, i])
-        lax.axis('off')
-        lab = lax.text(0.5, 0.5, '', ha='center', va='center', fontsize=9, family='monospace')
+        range_ax = fig.add_subplot(gs[4, i])
+        range_ax.axis('off')
+        range_ax.text(
+            0.5, 0.5, 'min: {}   max: {}'.format(
+                _format_interactive_data_limit(name, data_lo),
+                _format_interactive_data_limit(name, data_hi)),
+                      ha='center', va='center', fontsize=7)
+
+        value_ax = fig.add_subplot(gs[5, i])
+        value_ax.axis('off')
+        lab = value_ax.text(0.5, 0.5, '', ha='center', va='center',
+                            fontsize=9, family='monospace')
         ind_info.append({'name': name, 'ax': ax_i, 'im': im_i, 'lt': gt_lt[i] == 'lt',
                          'unit': units[i], 'lab': lab, 'slider': slider})
 
     def _set_value_label(info):
-        info['lab'].set_text('{} ({}) = {:g}'.format(info['name'], info['unit'],
-                                                     state['thre'][info['name']]))
+        info['lab'].set_text('{:g}'.format(state['thre'][info['name']]))
     for info in ind_info:
         _set_value_label(info)
 
@@ -394,7 +467,8 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
         im_vmskd.set_data(vel_mskd)
         for info in ind_info:
             thr = state['thre'][info['name']]
-            info['ax'].set_title('{} {}({:g})'.format(info['name'], info['unit'], thr), fontsize=9)
+            info['ax'].set_title(
+                '{} {}'.format(info['name'], info['unit']).strip(), fontsize=9)
             if info['lt']:
                 info['im'].set_clim(thr*0.8, info['im'].get_clim()[1])
             else:
@@ -405,17 +479,25 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
             n_kept, int(n_pt_all), 100.0*n_kept/max(1, int(n_pt_all))))
         fig.canvas.draw_idle()
 
+    def update_velocity_limits(values):
+        low, high = map(float, values)
+        im_vel.set_clim(low, high)
+        im_vmskd.set_clim(low, high)
+        fig.canvas.draw_idle()
+
+    vel_range_slider.on_changed(update_velocity_limits)
 
     ### bind sliders: value -> state, then refresh everything
     for info in ind_info:
-        def on_change(event, slider=info['slider']):
-            state['thre'][slider.label.get_text()] = float(slider.val)
+        def on_change(event, info=info):
+            state['thre'][info['name']] = _normalise_interactive_threshold(
+                info['name'], info['slider'].val)
             refresh()
         info['slider'].on_changed(on_change)
 
     ### Apply / Cancel
-    bax1 = fig.add_subplot(gs[4, max(0, ncols-2)])
-    bax2 = fig.add_subplot(gs[4, ncols-1])
+    bax1 = fig.add_subplot(gs[6, max(0, ncols-2)])
+    bax2 = fig.add_subplot(gs[6, ncols-1])
     btn_cancel = Button(bax1, 'Cancel', color='#cccccc', hovercolor='#eeeeee')
     btn_apply = Button(bax2, 'Apply', color='#9be89b', hovercolor='#d6f5d6')
 
@@ -436,13 +518,15 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
     if not wait:
         ## dry-run / notebook-instantiation mode: return the current (initial) thresholds
         plt.close(fig)
-        return dict(state['thre'])
+        return dict(state['thre'], _vmin=float(vel_range_slider.val[0]),
+                    _vmax=float(vel_range_slider.val[1]))
 
     plt.show(block=True)
     if not state['applied']:
         print('\nInteractive mask setting was cancelled.', flush=True)
         return None
-    thre = {k: float(v) for k, v in state['thre'].items()}
+    thre = dict(state['thre'], _vmin=float(vel_range_slider.val[0]),
+                _vmax=float(vel_range_slider.val[1]))
     if n_im and 'n_unw' in thre:
         thre['n_unw_r'] = thre['n_unw']/float(n_im)
     return thre
@@ -463,8 +547,8 @@ def main(argv=None):
     #%% Set default
     tsadir = []
     thre_dict = {}
-    vmin = []
-    vmax = []
+    vmin = None
+    vmax = None
     use_coh_freq = False
     keep_isolated = False
     auto_adjust = True
@@ -709,6 +793,8 @@ def main(argv=None):
         if chosen is None:
             print('\nInteractive mask setting was CANCELLED - nothing was written.', file=sys.stderr)
             return 2
+        vmin = chosen.pop('_vmin', vmin)
+        vmax = chosen.pop('_vmax', vmax)
         for k, v in chosen.items():
             thre_dict[k] = v
         if 'n_unw' in thre_dict and n_im:
@@ -757,11 +843,11 @@ def main(argv=None):
 
     #%% Prepare for png
     ## Set color range for vel
-    if not vmin: ## auto
+    if vmin is None: ## auto
         vmin = np.nanpercentile(vel_mskd, 1)
         if np.isnan(vmin): ## In case no data in vel_mskd
             vmin = np.nanpercentile(vel, 1)
-    if not vmax: ## auto
+    if vmax is None: ## auto
         vmax = np.nanpercentile(vel_mskd, 99)
         if np.isnan(vmax): ## In case no data in vel_mskd 
             vmax = np.nanpercentile(vel, 1)

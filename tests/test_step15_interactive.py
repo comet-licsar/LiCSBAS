@@ -82,12 +82,12 @@ def test_make_mask_helper():
     assert thre["idx"] >= 7.0
 
 
-def test_picker_dry_run_returns_initial(tmp_path):
+def test_picker_dry_run_clamps_thresholds_to_data_range():
     vel = np.full((LENGTH, WIDTH), 5.0, np.float32)
     bool_nan = np.isnan(vel)
-    data_dict = {nm: np.full((LENGTH, WIDTH), v, np.float32) for nm, v in VALUES.items()}
-    thre = {"coh_avg": 0.15, "n_unw": 15, "vstd": 100, "maxTlen": 1, "n_gap": 10,
-            "stc": 10, "n_ifg_noloop": 500, "n_loop_err_rat": 0.7, "resid_rms": 15}
+    sample_range = np.linspace(2, 10, LENGTH * WIDTH, dtype=np.float32).reshape(LENGTH, WIDTH)
+    data_dict = {nm: sample_range for nm in NAMES}
+    thre = {nm: -5.0 for nm in NAMES}
     mask_pt, _ = step15.make_mask(NAMES, GT_LT, data_dict, vel, bool_nan, 64, dict(thre),
                                   auto_adjust=False)
     out = step15.interactive_threshold_picker(
@@ -95,7 +95,29 @@ def test_picker_dry_run_returns_initial(tmp_path):
         ref12area=(2, 3, 2, 3), ref13area=(2, 3, 2, 3), wait=False)
     assert out is not None
     for nm in NAMES:
-        assert out[nm] == pytest.approx(thre[nm])
+        assert out[nm] == pytest.approx(2.0)
+
+    thre = {nm: 15.0 for nm in NAMES}
+    out = step15.interactive_threshold_picker(
+        NAMES, UNITS, GT_LT, thre, data_dict, vel, bool_nan, mask_pt, 64, wait=False)
+    assert all(out[nm] == pytest.approx(10.0) for nm in NAMES)
+    assert out['_vmin'] == pytest.approx(5.0)
+    assert out['_vmax'] == pytest.approx(6.0)
+
+    thre = {nm: 5.678 for nm in NAMES}
+    out = step15.interactive_threshold_picker(
+        NAMES, UNITS, GT_LT, thre, data_dict, vel, bool_nan, mask_pt, 64, wait=False)
+    for nm in NAMES:
+        expected = 6 if nm in {'n_unw', 'n_ifg_noloop', 'n_gap'} else 5.68
+        assert out[nm] == pytest.approx(expected)
+
+
+def test_interactive_threshold_precision():
+    assert step15._normalise_interactive_threshold('coh_avg', 0.123456) == 0.12
+    for name in ('n_unw', 'n_ifg_noloop', 'n_gap', 'n_gap_merged'):
+        assert step15._normalise_interactive_threshold(name, 3.7) == 4
+    assert step15._format_interactive_data_limit('coh_avg', 0.123456) == '0.12'
+    assert step15._format_interactive_data_limit('n_gap', 3.7) == '4'
 
 
 def test_ensure_backend_raises_when_none():

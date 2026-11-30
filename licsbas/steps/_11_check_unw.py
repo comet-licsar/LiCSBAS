@@ -22,6 +22,7 @@ Inputs in GEOCml*/ :
  - info/
    - 11bad_ifg.txt    : List of bad ifgs discarded from further processing
    - 11ifg_stats.txt  : Statistics of interferograms
+   - 11corrections.txt: Correction names inherited from the input IFG directory
    - EQA.dem_par (copy)
    - slc.mli.par (copy)
  - results/
@@ -196,6 +197,13 @@ def main(argv=None):
 
     infodir = os.path.join(tsadir, 'info')
     if not os.path.exists(infodir): os.mkdir(infodir)
+
+    corrections_src = os.path.join(ifgdir, 'corrections.txt')
+    corrections_dst = os.path.join(infodir, '11corrections.txt')
+    if os.path.isfile(corrections_src):
+        shutil.copyfile(corrections_src, corrections_dst)
+    elif os.path.exists(corrections_dst):
+        os.remove(corrections_dst)
 
     resultsdir = os.path.join(tsadir, 'results')
     if not os.path.exists(resultsdir): os.mkdir(resultsdir)
@@ -553,4 +561,3 @@ def main(argv=None):
 #%% main
 if __name__ == "__main__":
     sys.exit(main())
-

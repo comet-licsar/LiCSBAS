@@ -31,6 +31,7 @@ Outputs in GEOCml*GACOS/
  - GACOS_info.png : Correlation diagram of STD between before and after
  - no_gacos_ifg.txt : List of removed ifg because no GACOS data available
  - no_gacos_im.txt  : List of images with no available GACOS data
+ - corrections.txt  : Applied correction names (includes "gacos")
  - sltd/
    - yyyymmdd.sltd.geo : Slantrange tropospheric delay in rad
    - sltd_grid.txt     : grid the GACOS data are resampled onto (to detect outputs
@@ -415,6 +416,9 @@ def main(argv=None):
         if not os.path.isdir(file): #not copy directory, only file
             print('Copy {}'.format(os.path.basename(file)), flush=True)
             shutil.copy(file, out_dir)
+
+    with open(os.path.join(out_dir, 'corrections.txt'), 'w') as f:
+        f.write('gacos\n')
     
     
     #%% Finish
