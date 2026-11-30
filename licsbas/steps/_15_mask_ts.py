@@ -46,6 +46,13 @@ LiCSBAS15_mask_ts.py -t tsadir [-c coh_thre] [-u n_unw_r_thre] [-v vstd_thre]
  --v[min|max]  Min|Max value for output figure of velocity (Default: auto)
  --avg_phase_bias  Threshold of the average absolute loop phase misclosure (phase bias) [rad] to use for masking (Default: not use. --avg_phase_bias 1 can be recommended)
  --n_gap_use_merged   Would use merged n_gaps instead of original (merging neighbouring gaps to one)
+ --interactive  OPTIONAL (experimental): instead of applying the given (or default)
+     thresholds, show the mask_ts.png panels (vel.mskd / vel / mask + one panel per
+     noise index) in a LIVE matplotlib window, with a threshold slider and a live value
+     for each noise index; every change re-plots the mask and the masked velocity.
+     Click Apply to continue with your thresholds (Cancel aborts, nothing is written).
+     Works in a terminal with a GUI, or in a Jupyter notebook with an event-capable
+     backend (e.g. %matplotlib qt).
  --keep_isolated  Keep (not mask) isolated pixels
                   (Default: they are masked by stc)
  --noautoadjust  Do not auto adjust threshold when all pixels are masked
@@ -109,9 +116,17 @@ from licsbas import plot_lib
 
 import warnings
 import matplotlib
-with warnings.catch_warnings(): ## To silence user warning
-    warnings.simplefilter('ignore', UserWarning)
-    matplotlib.use('Agg')
+try:
+    get_ipython  # noqa: F821  (defined when running inside an IPython/Jupyter kernel)
+    _IN_IPYTHON = True
+except NameError:
+    _IN_IPYTHON = False
+## headless backend by default, except inside a notebook (where we must not override the
+## kernel backend; --interactive keeps whatever the notebook uses, e.g. `%matplotlib qt`)
+if not _IN_IPYTHON:
+    with warnings.catch_warnings(): ## To silence user warning
+        warnings.simplefilter('ignore', UserWarning)
+        matplotlib.use('Agg')
 from matplotlib import pyplot as plt
 from matplotlib.patches import Rectangle
 plt.rcParams['axes.titlesize'] = 10
@@ -145,6 +160,294 @@ def add_subplot(fig, i, data, vmin, vmax, cmap, title, refarea = None, refcolor 
         ax.add_patch(rect)
     return ax
 
+#%% ---------------------------------------------------------------------------
+#%% Make mask (thresholds -> mask product) - shared by the normal and the
+#%% interactive (--interactive) modes
+#%% ---------------------------------------------------------------------------
+def make_mask(names, gt_lt, data_dict, vel, bool_nan, n_pt_all, thre_dict, auto_adjust=True, verbose=True):
+    """Compute the per-index mask product (1: valid, 0: masked) from the thresholds.
+
+    Returns (mask_pt, mskd_rate). With auto_adjust, a threshold that would mask
+    *all* pixels is lifted to the ceil of the minimum value (thre_dict is updated
+    in place, as in the original behaviour).
+    """
+    mask_pt = np.ones_like(vel)[~bool_nan]
+    mskd_rate = []
+    for i, name in enumerate(names):
+        _data = data_dict[name][~bool_nan]
+        _thre = thre_dict[name]
+
+        if gt_lt[i] == 'lt': ## coh_avg, n_unw, maxTlen
+            ## Multiply -1 to treat as if gt
+            _data = -1*_data
+            _thre = -1*_thre
+
+        ### First check if the thre masks not all pixels
+        ### If all pixels are masked, change thre to the max/min value
+        if auto_adjust:
+            minvalue = np.nanmin(_data)
+            if minvalue > _thre:
+                if verbose:
+                    print('\nAll pixels would be masked with {} thre of {}'.format(name, thre_dict[name]), flush=True)
+                thre_dict[name] = np.ceil(minvalue)
+                _thre = thre_dict[name]
+                if gt_lt[i] == 'lt':
+                    thre_dict[name] = -1*thre_dict[name]
+                if verbose:
+                    print('Automatically change the thre to {} (ceil of min value)'.format(thre_dict[name]), flush=True)
+
+        ### Make mask for this index
+        with warnings.catch_warnings(): ## To silence RuntimeWarning of nan<thre
+            warnings.simplefilter('ignore', RuntimeWarning)
+            _mask_pt = (_data <= _thre) # nan returns false
+        mskd_rate.append((1-_mask_pt.sum()/n_pt_all)*100)
+        mask_pt = mask_pt*_mask_pt
+    return mask_pt, mskd_rate
+
+
+#%% ---------------------------------------------------------------------------
+#%% Interactive threshold selection (--interactive)
+#%% ---------------------------------------------------------------------------
+def _ensure_interactive_backend(candidates=None):
+    """Make sure an interactive (event-capable) matplotlib backend is active.
+
+    Raises Usage if none can be used (e.g. headless without a display).
+    candidates may be given explicitly (used by the tests); otherwise the
+    LICSBAS_INTERACTIVE_BACKEND env var - or the usual GUI backends.
+    """
+    import matplotlib
+    try:
+        get_ipython()  # noqa: F821
+        ## inside a notebook: keep the kernel's backend (inline is display-only;
+        ## for working sliders use e.g. %matplotlib qt)
+        return
+    except NameError:
+        pass
+    if candidates is None:
+        env = os.environ.get('LICSBAS_INTERACTIVE_BACKEND', '').strip()
+        candidates = [env] if env else ['TkAgg', 'qt', 'macosx']
+    for cand in candidates:
+        if not cand:
+            continue
+        try:
+            matplotlib.use(cand, force=True)
+            if matplotlib.get_backend().lower() in ('agg', 'pdf', 'svg', 'ps'):
+                continue ## not interactive
+            fig = plt.figure()
+            fig.canvas.draw()
+            plt.close(fig)
+            return
+        except Exception:
+            continue
+    raise Usage('--interactive needs a working interactive matplotlib backend (an '
+                'event-capable window: e.g. "pip install PyQt5" for the Qt backend, or a '
+                'python built with Tk; alternatively set LICSBAS_INTERACTIVE_BACKEND=<name>). '
+                'None usable was found here - run without --interactive instead.')
+
+
+def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel, bool_nan,
+                                 mask_pt_initial, n_pt_all, vmin=None, vmax=None,
+                                 ref12area=None, ref13area=None, cmap_vel=None, n_im=None,
+                                 wait=True):
+    """Live threshold editor for step 15 (--interactive).
+
+    Shows the same panels as mask_ts.png (vel.mskd, vel, mask + one per noise index)
+    in an interactive matplotlib window. Each noise index has a slider and a live
+    value label; moving any slider re-plots mask, vel.mskd and the index panels.
+    Apply continues with the new thresholds (returned as a dict), Cancel aborts
+    (returns None).
+
+    With wait=False it returns the initial thresholds immediately (no blocking;
+    useful in notebooks and tests).
+    """
+    from matplotlib import gridspec
+    from matplotlib.patches import Rectangle
+    from matplotlib.widgets import Slider, Button
+
+    if cmap_vel is None:
+        cmap_vel = cmc.roma.reversed()
+    cmap_noise = 'viridis'
+
+    n = len(names)
+    ncols = max(3, n)
+
+    ### vel color limits
+    if not vmin:
+        with np.errstate(invalid='ignore'):
+            vmin = np.nanpercentile(vel, 1)
+        if np.isnan(vmin):
+            vmin = 0.0
+        vmin = float(vmin)
+    if not vmax:
+        with np.errstate(invalid='ignore'):
+            vmax = np.nanpercentile(vel, 99)
+        if np.isnan(vmax):
+            vmax = vmin + 1.0
+        vmax = float(vmax)
+
+    def _mk_mask(thre):
+        mask_pt = np.ones_like(vel)[~bool_nan]
+        for i, name in enumerate(names):
+            _data = data_dict[name][~bool_nan]
+            _thre = thre[name]
+            if gt_lt[i] == 'lt':
+                _data = -1*_data
+                _thre = -1*_thre
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', RuntimeWarning)
+                mask_pt = mask_pt * (_data <= _thre)
+        mask = np.ones_like(vel)*np.nan
+        mask[~bool_nan] = mask_pt
+        mask[vel==0] = 1
+        vel_mskd = vel*mask
+        vel_mskd[mask==0] = np.nan
+        return mask, vel_mskd
+
+    state = {'thre': {nm: float(thre_dict[nm]) for nm in names}, 'applied': wait}
+    if wait:
+        state['applied'] = False
+    else:
+        state['applied'] = True
+    mask0, vel_mskd0 = _mk_mask(state['thre'])
+
+    fig = plt.figure(figsize=(max(9.0, 1.5*ncols + 2), 13))
+    gs = gridspec.GridSpec(5, ncols, figure=fig, height_ratios=[2, 2, 0.7, 0.3, 0.35])
+
+    def _panel(ax, data, title, vmin_n, vmax_n, cmap, refarea=None, refcolor='black'):
+        im = ax.imshow(data, vmin=vmin_n, vmax=vmax_n, cmap=cmap, interpolation='nearest')
+        fig.colorbar(im, ax=ax)
+        ax.set_title(title, fontsize=9)
+        ax.set_xticklabels([])
+        ax.set_yticklabels([])
+        if refarea is not None:
+            rx1, rx2, ry1, ry2 = refarea
+            if (rx2-rx1) < 5 and (ry2-ry1) < 5:
+                lw, rx1, rx2, ry1, ry2 = 2, rx1-1, rx2+1, ry1-1, ry2+1
+            else:
+                lw = 1
+            ax.add_patch(Rectangle((rx1-0.5, ry1-0.5), rx2-rx1, ry2-ry1, fill=False,
+                                   edgecolor=refcolor, linewidth=lw))
+        return im
+
+    ### Top row: vel.mskd / vel / mask
+    ax_vmskd = fig.add_subplot(gs[0, 0])
+    ax_vel = fig.add_subplot(gs[0, 1])
+    ax_mask = fig.add_subplot(gs[0, 2])
+    im_vmskd = _panel(ax_vmskd, vel_mskd0, 'vel.mskd', vmin, vmax, cmap_vel, ref13area, 'black')
+    _panel(ax_vel, vel, 'vel', vmin, vmax, cmap_vel, ref13area, 'black')
+    im_mask = _panel(ax_mask, mask0, 'mask', 0, 1, cmap_noise, ref13area, 'black')
+    if ref12area is not None:
+        rx1, rx2, ry1, ry2 = ref12area
+        ax_mask.add_patch(Rectangle((rx1-0.5, ry1-0.5), rx2-rx1, ry2-ry1, fill=False,
+                                    edgecolor='red', linewidth=1))
+
+    ### Index panels + sliders + live value labels
+    ind_info = []
+    for i, name in enumerate(names):
+        disp = data_dict[name]
+        if not (name == 'coh_avg' or name == 'n_unw'):
+            disp = disp.copy()
+            disp[bool_nan] = np.nan
+        if gt_lt[i] == 'lt':
+            cmap_n = cmap_noise
+            vmin_n = state['thre'][name]*0.8
+            vmax_n = float(np.nanmax(disp)) if np.isfinite(np.nanmax(disp)) else state['thre'][name]
+        else:
+            cmap_n = 'viridis_r'
+            vmin_n = 0
+            vmax_n = state['thre'][name]*1.2
+        if name in ['n_loop_err_rat', 'loop_ph_avg_abs', 'n_loop_err']:
+            ref_a, ref_c = ref12area, 'red'
+        elif name in ['resid_rms', 'vstd']:
+            ref_a, ref_c = ref13area, 'black'
+        else:
+            ref_a, ref_c = None, None
+        ax_i = fig.add_subplot(gs[1, i])
+        im_i = _panel(ax_i, disp, '{} {}({})'.format(name, units[i], state['thre'][name]),
+                      vmin_n, vmax_n, cmap_n, ref_a, ref_c)
+
+        ### slider range: at least 2x the initial thre, and up to the data 99p
+        vals = disp[np.isfinite(disp)]
+        p99 = float(np.percentile(vals, 99)) if vals.size else float(state['thre'][name])
+        hi = max(2.0*state['thre'][name], p99, state['thre'][name]*1.001)
+
+        sax = fig.add_subplot(gs[2, i])
+        slider = Slider(sax, name, 0.0, hi, valinit=state['thre'][name],
+                        valfmt='%.6g', valstep=(hi/2000.0) if hi > 0 else 0.01)
+
+        lax = fig.add_subplot(gs[3, i])
+        lax.axis('off')
+        lab = lax.text(0.5, 0.5, '', ha='center', va='center', fontsize=9, family='monospace')
+        ind_info.append({'name': name, 'ax': ax_i, 'im': im_i, 'lt': gt_lt[i] == 'lt',
+                         'unit': units[i], 'lab': lab, 'slider': slider})
+
+    def _set_value_label(info):
+        info['lab'].set_text('{} ({}) = {:g}'.format(info['name'], info['unit'],
+                                                     state['thre'][info['name']]))
+    for info in ind_info:
+        _set_value_label(info)
+
+    def refresh(*_):
+        ## recompute mask / vel.mskd with the current slider values
+        mask, vel_mskd = _mk_mask(state['thre'])
+        im_mask.set_data(mask)
+        im_vmskd.set_data(vel_mskd)
+        for info in ind_info:
+            thr = state['thre'][info['name']]
+            info['ax'].set_title('{} {}({:g})'.format(info['name'], info['unit'], thr), fontsize=9)
+            if info['lt']:
+                info['im'].set_clim(thr*0.8, info['im'].get_clim()[1])
+            else:
+                info['im'].set_clim(0, thr*1.2)
+            _set_value_label(info)
+        n_kept = int(np.nansum(mask))
+        sup.set_text('LiCSBAS 15 - interactive mask: {:,} / {:,} px kept ({:.1f}%)'.format(
+            n_kept, int(n_pt_all), 100.0*n_kept/max(1, int(n_pt_all))))
+        fig.canvas.draw_idle()
+
+
+    ### bind sliders: value -> state, then refresh everything
+    for info in ind_info:
+        def on_change(event, slider=info['slider']):
+            state['thre'][slider.label.get_text()] = float(slider.val)
+            refresh()
+        info['slider'].on_changed(on_change)
+
+    ### Apply / Cancel
+    bax1 = fig.add_subplot(gs[4, max(0, ncols-2)])
+    bax2 = fig.add_subplot(gs[4, ncols-1])
+    btn_cancel = Button(bax1, 'Cancel', color='#cccccc', hovercolor='#eeeeee')
+    btn_apply = Button(bax2, 'Apply', color='#9be89b', hovercolor='#d6f5d6')
+
+    def on_apply(event):
+        state['applied'] = True
+        plt.close(fig)
+
+    def on_cancel(event):
+        state['applied'] = False
+        plt.close(fig)
+
+    btn_apply.on_clicked(on_apply)
+    btn_cancel.on_clicked(on_cancel)
+
+    sup = fig.suptitle('', fontsize=11, x=0.5)
+    refresh()
+
+    if not wait:
+        ## dry-run / notebook-instantiation mode: return the current (initial) thresholds
+        plt.close(fig)
+        return dict(state['thre'])
+
+    plt.show(block=True)
+    if not state['applied']:
+        print('\nInteractive mask setting was cancelled.', flush=True)
+        return None
+    thre = {k: float(v) for k, v in state['thre'].items()}
+    if n_im and 'n_unw' in thre:
+        thre['n_unw_r'] = thre['n_unw']/float(n_im)
+    return thre
+
+
 #%% Main
 def main(argv=None):
    
@@ -168,6 +471,7 @@ def main(argv=None):
     n_gap_use_merged = False
     sbovl = False
     sbovl_abs = False
+    interactive = False
     cmap_vel = cmc.roma.reversed()
     cmap_noise = 'viridis'
     cmap_noise_r = 'viridis_r'
@@ -177,7 +481,7 @@ def main(argv=None):
     #%% Read options
     try:
         try:
-            opts, args = getopt.getopt(argv[1:], "ht:c:u:v:g:i:l:L:r:T:s:", ["version", "help", "vmin=", "vmax=", "avg_phase_bias=", "use_coh_freq", "keep_isolated", "noautoadjust","n_gap_use_merged","sbovl", "sbovl_abs", "tide", "iono"])
+            opts, args = getopt.getopt(argv[1:], "ht:c:u:v:g:i:l:L:r:T:s:", ["version", "help", "vmin=", "vmax=", "avg_phase_bias=", "use_coh_freq", "keep_isolated", "noautoadjust","n_gap_use_merged","sbovl", "sbovl_abs", "tide", "iono", "interactive"])
         except getopt.error as msg:
             raise Usage(msg)
         for o, a in opts:
@@ -227,6 +531,8 @@ def main(argv=None):
             elif o == '--sbovl_abs':
                 sbovl = True
                 sbovl_abs = True
+            elif o == '--interactive':
+                interactive = True
             # elif o == '--tide':
             #     tide = True
             # elif o == '--iono':
@@ -382,38 +688,38 @@ def main(argv=None):
         
 
     #%% Make mask
-    ### Evaluate only valid pixels in vel
-    mask_pt = np.ones_like(vel)[~bool_nan]
-    mskd_rate = []
-    
-    for i, name in enumerate(names):
-        _data = data_dict[name][~bool_nan]
-        _thre = thre_dict[name]
+    mask_pt, mskd_rate = make_mask(names, gt_lt, data_dict, vel, bool_nan, n_pt_all,
+                                   thre_dict, auto_adjust=auto_adjust)
 
-        if gt_lt[i] == 'lt': ## coh_avg, n_unw, maxTlen
-            ## Multiply -1 to treat as if gt
-            _data = -1*_data
-            _thre = -1*_thre
+    #%% Interactive threshold selection (optional, --interactive)
+    if interactive:
+        try:
+            _ensure_interactive_backend()
+        except Usage as err:
+            print("\nERROR:", file=sys.stderr, end='')
+            print("  " + str(err.msg), file=sys.stderr)
+            print("\nFor help, use -h or --help.\n", file=sys.stderr)
+            return 2
+        chosen = interactive_threshold_picker(
+            names, units, gt_lt, thre_dict, data_dict, vel, bool_nan, mask_pt, n_pt_all,
+            vmin=vmin, vmax=vmax,
+            ref12area=(ref12x1, ref12x2, ref12y1, ref12y2),
+            ref13area=(ref13x1, ref13x2, ref13y1, ref13y2),
+            cmap_vel=cmap_vel, n_im=n_im)
+        if chosen is None:
+            print('\nInteractive mask setting was CANCELLED - nothing was written.', file=sys.stderr)
+            return 2
+        for k, v in chosen.items():
+            thre_dict[k] = v
+        if 'n_unw' in thre_dict and n_im:
+            thre_dict['n_unw_r'] = thre_dict['n_unw'] / float(n_im)
+        print('\nUsing the interactively chosen thresholds:', flush=True)
+        for name in names:
+            print('  {:12s} : {}'.format(name, thre_dict[name]), flush=True)
+        ## the user has explicitly chosen the thresholds: do not auto-adjust them away
+        mask_pt, mskd_rate = make_mask(names, gt_lt, data_dict, vel, bool_nan, n_pt_all,
+                                       thre_dict, auto_adjust=False)
 
-        ### First check if the thre masks not all pixels
-        ### If all pixels are masked, change thre to the max/min value
-        if auto_adjust:
-            minvalue = np.nanmin(_data)
-            if minvalue > _thre:
-                print('\nAll pixels would be masked with {} thre of {}'.format(name, thre_dict[name]), flush=True)
-                thre_dict[name] = np.ceil(minvalue)
-                _thre = thre_dict[name]
-                if gt_lt[i] == 'lt':
-                    thre_dict[name] = -1*thre_dict[name]
-                print('Automatically change the thre to {} (ceil of min value)'.format(thre_dict[name]), flush=True)
-
-        ### Make mask for this index
-        with warnings.catch_warnings(): ## To silence RuntimeWarning of nan<thre
-            warnings.simplefilter('ignore', RuntimeWarning)
-            _mask_pt = (_data <= _thre) # nan returns false
-        mskd_rate.append((1-_mask_pt.sum()/n_pt_all)*100)
-        mask_pt = mask_pt*_mask_pt
-    
     ### Make total mask
     mask = np.ones_like(vel)*np.nan
     mask[~bool_nan] = mask_pt  #1:valid, 0:masked, nan:originally nan

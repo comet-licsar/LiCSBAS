@@ -17,6 +17,25 @@
 
 ## [unreleased] — branch `towards-v3`
 
+### 2026-12-20 (step 15: `--interactive` threshold selection)
+`licsbas-15-mask-ts` gains an **optional, experimental `--interactive` mode**:
+instead of applying the fixed thresholds, it opens the *mask_ts.png* layout
+(`vel.mskd` / `vel` / `mask` + one panel per noise index) in a **live matplotlib
+window** with a **threshold slider + live value** per noise index; every change
+re-plots the mask, the masked velocity and the index panels. **Apply** continues
+with the chosen thresholds, **Cancel** aborts (nothing written). Works in a
+terminal with a GUI or in a Jupyter notebook with an event-capable backend
+(e.g. `%matplotlib qt`; the module no longer force-overrides the kernel
+backend). Not wired into the batch chains (interactive use only). Internals:
+mask computation extracted to `make_mask()`; new
+`interactive_threshold_picker()` + `_ensure_interactive_backend()` (clear error
+when no usable backend). New tests: `tests/test_step15_interactive.py` (5).
+Also: SKILL.md now states explicitly that **both batch mechanisms
+(`batch_LiCSBAS.sh` + `licsbas/batch.py`) are maintained in parallel**; and the
+TS tutorial (`tutorial/tutorial_1.ipynb`, via the master) gets the optional
+"interactive mask" cell right after the step-1-5 (mask) cells.
+Full suite: **104 passed, 2 skipped**.
+
 ### 2026-12-20 (step 12 loop closure: `--sbovl`)
 `licsbas-12-loop-closure` now accepts `--sbovl` to run the loop-closure check
 on an **SBOVL stack** (`yyyymmdd_yyyymmdd.sbovldiff.adf.mm`, unit **mm**):

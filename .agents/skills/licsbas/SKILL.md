@@ -39,7 +39,11 @@ README badge links must use the `towards-v3` branch until the v3 release).
   `example_1_standard.py`, `example_2_reunw_02to05.py`, `example_3_sbovl.py`,
   `example_4_nisar.py` (`--bbox`, `--frames 018A_01234`, `--execute`, …).
 - `batch_LiCSBAS.sh` — **original shell batch script (restored from `main`)**;
-  the python batch engine is `licsbas-batch` / `examples/*.py`. Both coexist.
+  the python batch engine is `licsbas-batch` / `examples/*.py`.
+  **Both batch mechanisms are maintained in parallel** (user requirement): keep
+  BOTH working, and when the chain changes (new step, new flag, renamed step),
+  update BOTH the shell script and the python engine (`licsbas/batch.py`) at the
+  same time.
 - `docs/` — wiki pages ported to local markdown, v3 naming:
   `01_installation.md` (incl. v1→v3), `02_workflow.md`, `03_visualization.md`,
   `04_other_tools.md`, `05_nisar.md` (NISAR access), `file_structure.md`,
@@ -78,6 +82,12 @@ README badge links must use the `towards-v3` branch until the v3 release).
   says `"Legacy wrapper for the console entry point \u0060\u0060…\u0060\u0060"`); do not re-add it.
 8. GeoTIFF writing uses `TIFF_OPTIONS = ["COMPRESS=DEFLATE","PREDICTOR=2",
    "TILED=YES"]` (see `io_lib`); float32 unw, uint8 cc (clip NaN → 0..255).
+9. **Both batch mechanisms are maintained in parallel (user requirement).** The
+   original shell script `batch_LiCSBAS.sh` AND the python engine
+   (`licsbas/batch.py` / `licsbas-batch` / `examples/*.py`) are both supported
+   and must keep working. Any chain change (new step, new flag, rename) must be
+   mirrored in BOTH scripts; test the shell one with `bash -n` and a `--help`-style
+   run, the python one through the test suite / `--check-only`.
 
 ## LiCSBAS2 backports (done 2026-12-19 — do not regress)
 Applied to the **standard** step-02/03 route, each cited inline in the code
