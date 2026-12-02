@@ -17,3 +17,6 @@ log/
 TODO*.md
 STATUS.md
 PLA*.md
+# licsbas2-track (local tracker artifacts - never push; the decision log LICSBAS2_UPDATES.md IS tracked)
+_licsbas2_cache/
+licsbas2_state.json

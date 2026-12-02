@@ -17,6 +17,30 @@
 
 ## [unreleased] — branch `towards-v3`
 
+### 2026-12-20 (LiCSBAS2-upstream tracking routine - report phase)
+NEW (no InSAR code changes this pass): a controlled routine to review the
+separate upstream project **LiCSBAS2** (yumorishita/LiCSBAS2) without letting
+already-incorporated fixes be forgotten:
+- `licsbas/tools/licsbas2_track.py` (read-only; never merges code): caches the
+  upstream (shallow clone in `_licsbas2_cache/`), lists commits since the tracked
+  baseline, shows diffs, hints the likely v3 file per changed file (case-insensitive),
+  records reviews in a local `licsbas2_state.json`.
+- `track_licsbas2.sh` wrapper; `LICSBAS2_UPDATES.md` = committed decision log
+  (one row per reviewed commit; decisions: already-in-v3 / incorporated / pending /
+  skipped); gitignore for the local artifacts.
+- NEW skill `.agents/skills/licsbas2-track/SKILL.md`: the protocol - verify each
+  upstream commit against v3, **report + recommend before any code change**, user
+  approves, then port in v3 style (argparse, tests, both batch files, cite upstream
+  sha), record the decision.
+- **Round 1 findings** (LiCSBAS2 up to `f0bbc8b`, 2026-11-26): 6 commits already
+  in v3 (incl. `2627e50`, `51f09b6`, `98cd3a8`, `fcd0b6d` — the "LiCSBAS2
+  backports"), 2 test-only (skipped), and **5 pending user decision**:
+  `caf29de` (#185 step-16 unfiltered-cum referencing - real v3 bug, recommend
+  adopt) · `ab3f6e5` (#182 step-12 `--keep_ifg_list`) · `f0bbc8b` (#186 atomic
+  downloads) · `be6a95f` (#180 step-14 vstd off by default) · `f0bd592`
+  (#184 step-16 LSQ time filter) — see LICSBAS2_UPDATES.md.
+- Tests: `tests/test_licsbas2_track.py` (6, pure helpers, no network).
+
 ### 2026-12-20 (step 15: `--interactive` threshold selection)
 `licsbas-15-mask-ts` gains an **optional, experimental `--interactive` mode**:
 instead of applying the fixed thresholds, it opens the *mask_ts.png* layout

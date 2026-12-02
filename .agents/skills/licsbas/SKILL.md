@@ -99,6 +99,9 @@ Applied to the **standard** step-02/03 route, each cited inline in the code
 detection (`fcd0b6d`). **The 02to05 route was audited and needs none of them.**
 `EQA.dem_par` is only written when missing ⇒ stale `GEOCml*` outputs should be
 regenerated after an upgrade.
+**New upstream activity: use the `licsbas2-track` skill** (routine: `./track_licsbas2.sh` +
+decision log `LICSBAS2_UPDATES.md`) — report/recommend first, code only after the
+user approves which LiCSBAS2 commits to incorporate.
 
 ## NISAR data access (optional, experimental)
 - `licsbas-01-get-geotiff-nisar`: ASF bbox search + streamed download of NISAR
