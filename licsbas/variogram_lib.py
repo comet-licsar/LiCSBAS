@@ -24,7 +24,7 @@ __all__ = [
     "find_ref_median_lowest", "dist_and_profile",
     "calc_median_std", "clean_binned_data", "fit_model_scipy",
     "try_fit_all_models", "choose_best_model", "scale_value_by_variogram_ratio",
-    "scale_ref_effect", "estimate_range_km", "params_str",
+    "scale_ref_effect", "estimate_range_km", "estimate_spatial_sigma_km", "params_str",
 ]
 
 
@@ -326,4 +326,47 @@ def estimate_range_km(data, xres_m, yres_m, n_samples=1500, seed=0, max_range_km
         'bincenters': bc,
         'gamma': gv,
         'result': result,
+    }
+
+
+def estimate_spatial_sigma_km(epochs, pix_r_m, pix_a_m, n_epochs=10, seed=0,
+                              divisor=3.0, lo_km=0.3, hi_km=5.0):
+    """Convert the semivariogram range of 2-D epochs into a spatial filter sigma (km).
+
+    Picks `n_epochs` random epochs (seed=0), fits a semivariogram to each,
+    takes the median range R, and returns sigma = R/divisor (default R/3).
+
+    Rationale: the spatial filter of step 16 is a Gaussian with standard
+    deviation sigma = -s (km); a wavelength lambda is attenuated by
+    exp(-2*pi**2*sigma**2/lambda**2). With sigma = R/3 this is ~90 % at
+    lambda = R, ~100 % for lambda <= R/2, while structure sharper than
+    ~0.6 R passes essentially unchanged. Using R directly as sigma would
+    oversmooth (e.g. a 30 km range is NOT a 30 km sigma).
+    sigma is clipped to [lo_km, hi_km] km (0.3-5 by default).
+    """
+    n = len(epochs)
+    if n < 1:
+        raise ValueError("no epochs given")
+    k = int(min(max(int(n_epochs), 1), n))
+    rng = np.random.RandomState(seed)
+    idx = np.sort(rng.choice(n, k, replace=False))
+    ranges, used = [], []
+    for i in idx:
+        try:
+            ranges.append(float(estimate_range_km(epochs[i], pix_r_m, pix_a_m)['range_km']))
+            used.append(int(i))
+        except Exception:
+            continue
+    if not ranges:
+        raise RuntimeError("semivariogram fit failed on every sampled epoch")
+    R = float(np.median(ranges))
+    sigma = float(min(max(R / float(divisor), lo_km), hi_km))
+    return {
+        'epochs': used,
+        'ranges_km': [round(r, 3) for r in ranges],
+        'median_range_km': round(R, 3),
+        'divisor': float(divisor),
+        'lo_km': float(lo_km),
+        'hi_km': float(hi_km),
+        'sigma_km': round(sigma, 2),
     }

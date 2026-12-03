@@ -270,7 +270,7 @@ class BatchConfig:
     p15_vmax: str = ""
     p14_vstd_ref_scale: bool = False  # step 14: remove reference effect -> results/vstd_scaled
     p15_vstd_scaled: bool = False     # step 15: use results/vstd_scaled if present
-    p16_auto_spatial: bool = False    # step 16: --auto_spatial (estimates -s from a velocity semivariogram)
+    p16_auto_spatial_cum: str = ""    # step 16: --auto_spatial_cum NUM (estimates -s from a cum-epoch semivariogram)
     p15_keep_isolated: bool = False
     p15_noautoadjust: bool = False
 
@@ -757,8 +757,8 @@ def build_pipeline(cfg: BatchConfig) -> List[BatchStep]:
     # ---------------- step 16 ----------------
     if start <= 16 <= end:
         argv = ["-t", cfg.p16_TSdir or TSdir]
-        if cfg.p16_auto_spatial and not cfg.p16_filtwidth_km:
-            argv.append("--auto_spatial")
+        if cfg.p16_auto_spatial_cum and not cfg.p16_filtwidth_km:
+            argv += ["--auto_spatial_cum", str(cfg.p16_auto_spatial_cum)]
         _add(argv, "-s", cfg.p16_filtwidth_km)
         _add(argv, "-y", cfg.p16_filtwidth_yr)
         _add(argv, "-r", cfg.p16_deg_deramp)

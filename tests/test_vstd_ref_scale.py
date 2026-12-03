@@ -117,3 +117,30 @@ def test_estimate_range_km_smoke():
     # deterministic
     res2 = vg.estimate_range_km(data, 100.0, 100.0)
     assert res2['range_km'] == res['range_km']
+
+
+def test_estimate_spatial_sigma_km():
+    """--auto_spatial_cum core: median range over sampled epochs -> sigma = R/3 (clipped)."""
+    def blob(seed):
+        rng = np.random.RandomState(seed)
+        L, W = 80, 100
+        yy, xx = np.mgrid[0:L, 0:W]
+        d = np.zeros((L, W))
+        for _ in range(35):
+            r0, c0 = rng.randint(0, L), rng.randint(0, W)
+            d += rng.normal(0, 5) * np.exp(-((yy - r0) ** 2 + (xx - c0) ** 2) / (2 * 6.0 ** 2))
+        return (d + rng.normal(0, 0.5, (L, W))).astype(np.float32)
+
+    eps = [blob(i) for i in (1, 2, 3, 4, 5)]
+    st = vg.estimate_spatial_sigma_km(eps, 100.0, 100.0, n_epochs=5)
+    assert len(st['epochs']) == 5 and len(st['ranges_km']) == 5
+    assert st['median_range_km'] > 0.05
+    # sigma must be the clipped R/3, NOT the raw range
+    expected = min(max(st['median_range_km'] / 3.0, 0.3), 5.0)
+    assert abs(st['sigma_km'] - expected) < 0.011
+    assert 0.3 <= st['sigma_km'] <= 5.0
+    # deterministic (seeded)
+    assert vg.estimate_spatial_sigma_km(eps, 100.0, 100.0, n_epochs=5) == st
+    # fewer epochs than available epochs requested
+    st3 = vg.estimate_spatial_sigma_km(eps, 100.0, 100.0, n_epochs=3)
+    assert len(st3['epochs']) == 3

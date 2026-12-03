@@ -40,7 +40,7 @@ Outputs in TS_GEOCml*/ :
 =====
 Usage
 =====
-LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg] [--auto_spatial]
+LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg] [--auto_spatial_cum NUM]
  [--hgt_linear] [--hgt_min int] [--hgt_max int] [--demerr] [--nomask] [--n_para int]
  [--range x1:x2/y1:y2 | --range_geo lon1/lon2/lat1/lat2]
  [--ex_range x1:x2/y1:y2 | --ex_range_geo lon1/lon2/lat1/lat2]
@@ -48,10 +48,15 @@ LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg] [--a
 
  -t  Path to the TS_GEOCml* dir.
  -s  Width of spatial filter in km (Default: 2 km)
- --auto_spatial
-     Estimate the spatial correlation length of the velocity field with a
-     semivariogram fit (licsbas/variogram_lib.py) and use it as -s (clipped to
-     0.5-25 km). Ignored if -s is given explicitly.
+ --auto_spatial_cum NUM
+     Sample NUM random epochs of the cumulative displacement (the cum layer,
+     where the atmosphere still plays a role - unlike in velocity, where it is
+     already partly decimated), fit a semivariogram to each epoch
+     (licsbas/variogram_lib.py), take the median range R and use
+     sigma = R/3 (clipped to 0.3-5 km) as the spatial filter parameter -s.
+     Ignored if -s is given explicitly. (The range is a correlation length,
+     NOT a filter sigma: sigma=R/3 removes wavelengths below ~R while sharp
+     geophysical structure passes.)
  -y  Width of temporal filter in yr (Default: auto, avg_interval*3)
  -r  Degree of deramp [1, bl, 2] (Default: no deramp)
      1: 1d ramp, bl: bilinear, 2: 2d polynomial
@@ -190,7 +195,7 @@ def main(argv=None):
     #%% Set default
     tsadir = []
     filtwidth_km = 2
-    auto_spatial = False
+    auto_spatial_cum = 0
     _s_explicit = False
     filtwidth_yr = []
     deg_ramp = []
@@ -238,7 +243,7 @@ def main(argv=None):
             opts, args = getopt.getopt(argv[1:], "ht:s:y:r:",
                            ["help", "demerr", "hgt_linear", "hgt_min=", "hgt_max=",
                             "nomask", "interpolate_nans", "nofilter", "n_para=", "range=", "range_geo=",
-                            "ex_range=", "ex_range_geo=", "gpu", "from_model=", "nopngs", "sbovl", "sbovl_abs", "naming", "auto_spatial"])
+                            "ex_range=", "ex_range_geo=", "gpu", "from_model=", "nopngs", "sbovl", "sbovl_abs", "naming", "auto_spatial_cum="])
         except getopt.error as msg:
             raise Usage(msg)
         for o, a in opts:
@@ -256,8 +261,10 @@ def main(argv=None):
                 deg_ramp = a
             elif o == '--demerr':
                 demerrflag = True
-            elif o == '--auto_spatial':
-                auto_spatial = True
+            elif o == '--auto_spatial_cum':
+                auto_spatial_cum = int(a)
+                if auto_spatial_cum < 1:
+                    raise Usage('auto_spatial_cum NUM requires NUM >= 1 (number of cum epochs to sample)')
             elif o == '--hgt_linear':
                 hgt_linearflag = True
             elif o == '--hgt_min':
@@ -338,25 +345,28 @@ def main(argv=None):
 
     pixsp_r = float(io_lib.get_param_par(inparmfile, 'pixel_spacing_r'))
     pixsp_a = float(io_lib.get_param_par(inparmfile, 'pixel_spacing_a'))
-    ### Optional: estimate the spatial filter width from a semivariogram of the velocity field
-    if auto_spatial and not _s_explicit:
-        from licsbas import variogram_lib as vg
-        velcand = os.path.join(resultsdir, 'vel_mskd')
-        if not os.path.exists(velcand):
-            print('WARNING - --auto_spatial needs results/vel_mskd (run step 15 first); '
-                  'falling back to -s {} km'.format(filtwidth_km), file=sys.stderr, flush=True)
-        else:
-            try:
-                Lm = int(io_lib.get_param_par(inparmfile, 'azimuth_lines'))
-                Wm = int(io_lib.get_param_par(inparmfile, 'range_samples'))
-                vel2d = np.fromfile(velcand, dtype=np.float32).reshape((Lm, Wm))
-                vres = vg.estimate_range_km(vel2d, pixsp_r, pixsp_a)
-                filtwidth_km = float(min(max(round(vres['range_km'], 1), 0.5), 25.0))
-                print('\n--auto_spatial: semivariogram of vel_mskd -> {} -> using -s {} km'.format(
-                    vg.params_str(vres['result'], vres['model']), filtwidth_km), flush=True)
-            except Exception as e:
-                print('WARNING - --auto_spatial failed ({}); using -s {} km'.format(e, filtwidth_km),
-                      file=sys.stderr, flush=True)
+    ### Optional: estimate the spatial filter width from a semivariogram of the CUM layer
+    if auto_spatial_cum and not _s_explicit:
+        try:
+            from licsbas import variogram_lib as vg
+            with h5.File(cumfile, 'r') as f5:
+                key = 'cum_abs' if 'cum_abs' in f5 else 'cum'
+                n_im = int(f5[key].shape[0])
+                dates = [(v.decode() if isinstance(v, bytes) else str(v)) for v in f5['imdates'][()]] if 'imdates' in f5 else None
+                k = min(auto_spatial_cum, n_im)
+                idx = np.sort(np.random.RandomState(0).choice(n_im, k, replace=False))
+                epochs = [np.asarray(f5[key][i, :, :]) for i in idx]
+            stat = vg.estimate_spatial_sigma_km(epochs, pixsp_r, pixsp_a, n_epochs=k)
+            filtwidth_km = stat['sigma_km']
+            per = ', '.join('{}: {:g} km'.format(dates[i] if dates else 'epoch {}'.format(i), r)
+                            for i, r in zip(stat['epochs'], stat['ranges_km']))
+            print('\n--auto_spatial_cum: per-epoch semivariogram ranges -> {}'.format(per), flush=True)
+            print('Median range {} km -> sigma = R/{} = {} km (clipped {}-{} km) => using -s {} km'.format(
+                stat['median_range_km'], int(stat['divisor']), stat['sigma_km'],
+                stat['lo_km'], stat['hi_km'], filtwidth_km), flush=True)
+        except Exception as e:
+            print('WARNING - --auto_spatial_cum failed ({}); using -s {} km'.format(e, filtwidth_km),
+                  file=sys.stderr, flush=True)
     x_stddev = filtwidth_km*1000/pixsp_r
     y_stddev = filtwidth_km*1000/pixsp_a
 

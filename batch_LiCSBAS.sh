@@ -128,7 +128,7 @@ p16_filtwidth_km=""	# default: 2 km
 p16_filtwidth_yr=""	# default: avg_interval*3 yr
 p16_deg_deramp=""	# 1, bl, or 2. default: no deramp
 p16_demerr="n"	# y/n. default: n
-p16_auto_spatial="n"	# y/n. default: n. y: --auto_spatial (estimates -s from a semivariogram of the velocity field; ignored if -s given)
+p16_auto_spatial_cum=""	# NUM (int). default: not used. --auto_spatial_cum NUM: estimates -s from the median semivariogram range of NUM random CUM epochs (sigma = R/3, clipped 0.3-5 km); ignored if -s given
 p16_hgt_linear="n"	# y/n. default: n
 p16_hgt_min=""	# default: 200 (m)
 p16_hgt_max=""  # default: 10000 (m)
@@ -814,7 +814,7 @@ if [ $start_step -le 16 -a $end_step -ge 16 ];then
   if [ ! -z "$p16_TSdir" ];then p16_op="$p16_op -t $p16_TSdir";
     else p16_op="$p16_op -t $TSdir"; fi
   if [ ! -z "$p16_filtwidth_km" ];then p16_op="$p16_op -s $p16_filtwidth_km"; fi
-  if [ "$p16_auto_spatial" == "y" ] && [ -z "$p16_filtwidth_km" ];then p16_op="$p16_op --auto_spatial"; fi
+  if [ ! -z "$p16_auto_spatial_cum" ] && [ -z "$p16_filtwidth_km" ];then p16_op="$p16_op --auto_spatial_cum $p16_auto_spatial_cum"; fi
   if [ ! -z "$p16_filtwidth_yr" ];then p16_op="$p16_op -y $p16_filtwidth_yr"; fi
   if [ ! -z "$p16_deg_deramp" ];then p16_op="$p16_op -r $p16_deg_deramp"; fi
   if [ "$p16_demerr" == "y" ];then p16_op="$p16_op --demerr"; fi

@@ -125,13 +125,16 @@ user approves which LiCSBAS2 commits to incorporate.
 - Step 16: ref precedence **`15ref.txt > 13ref.txt > 12ref.txt`**
   (`read_refarea`); the stable point is the 15ref centre (or min-RMS pixel
   otherwise) and the area actually used is always written to `16ref.txt`.
-  `--auto_spatial` sets the spatial window `-s` (km, clipped 0.5-25) from a
-  semivariogram of `results/vel_mskd` (batch `p16_auto_spatial`; ignored if
-  `-s` is given explicitly).
-- **Rule 9 applies**: all four options exist in `batch_LiCSBAS.sh` (y/n vars
-  `p14_vstd_ref_scale`, `p15_vstd_scaled`, `p16_auto_spatial`) AND in
+  `--auto_spatial_cum NUM` samples NUM random **cum-layer** epochs (the
+  atmosphere is still present there, unlike in velocity), fits a semivariogram
+  to each, takes the **median range R** and uses **sigma = R/3** (clipped
+  0.3-5 km) as the spatial window `-s` (batch `p16_auto_spatial_cum`; ignored
+  if `-s` is given explicitly). The range is a correlation length, NOT a
+  filter sigma (which is why R is not used directly).
+- **Rule 9 applies**: all four options exist in `batch_LiCSBAS.sh`
+  (`p14_vstd_ref_scale`, `p15_vstd_scaled`, `p16_auto_spatial_cum`) AND in
   `licsbas/batch.py` (`BatchConfig.p14_vstd_ref_scale`, `p15_vstd_scaled`,
-  `p16_auto_spatial`). Tests: `tests/test_vstd_ref_scale.py`.
+  `p16_auto_spatial_cum`). Tests: `tests/test_vstd_ref_scale.py`.
 
 ## NISAR data access (optional, experimental)
 - `licsbas-01-get-geotiff-nisar`: ASF bbox search + streamed download of NISAR

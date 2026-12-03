@@ -15,7 +15,7 @@ notebooks, README/CHANGELOG updates, `.agents/skills/licsbas/SKILL.md`.
 - [x] Step 15 `--interactive` left-drag ref pick → `info/15ref.txt`
 - [x] Step 16 ref precedence `15ref > 13ref > 12ref`, stable point = 15ref centre,
       `16ref.txt` records the area used
-- [x] Step 16 `--auto_spatial` (estimates `-s` from a vel_mskd semivariogram; +batch `p16_auto_spatial`)
+- [x] Step 16 `--auto_spatial_cum NUM` (estimates `-s` = median cum-epoch semivariogram range / 3, clipped 0.3-5 km; +batch `p16_auto_spatial_cum`)
 - [x] Both batch mechanisms; `tests/test_vstd_ref_scale.py`; SKILL/CHANGELOG updated
 
 ## LiCSBAS2 (upstream, separate project) - tracking round 1, 2026-12-21

@@ -36,9 +36,10 @@
   black ref box; on Apply → `info/15ref.txt` (`save_refarea_15`).
 - Step 16: ref precedence **`15ref.txt > 13ref.txt > 12ref.txt`** (via
   `read_refarea`); the stable point is the 15ref centre (else min-RMS pixel)
-  and the area used is written to `16ref.txt`; new `--auto_spatial` estimates
-  ``-s`` (km, clipped 0.5-25) from a semivariogram of `results/vel_mskd`;
-  batch: `p16_auto_spatial`.
+  and the area used is written to `16ref.txt`; new `--auto_spatial_cum NUM`
+  samples NUM random **cum-layer** epochs, fits a semivariogram to each and
+  converts the **median range R** to a Gaussian sigma `= R/3` (clipped 0.3-5
+  km) for `-s` (batch: `p16_auto_spatial_cum`).
 - All four options mirrored in BOTH batch mechanisms (rule 9). New tests
   `tests/test_vstd_ref_scale.py` (core + script + picker + ref-area parsing +
   range estimate).
