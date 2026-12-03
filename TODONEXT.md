@@ -7,12 +7,23 @@ repo/ignore files, CI + 29 smoke tests, PEP 639 license, optional extras
 openquake/GDAL-source dep chain), lazy SNAPHU check, two tutorial
 notebooks, README/CHANGELOG updates, `.agents/skills/licsbas/SKILL.md`.
 
+## Semivariogram ref-chain + interactive ref + auto spatial — done 2026-12-21
+- [x] `licsbas/variogram_lib.py` core (`scale_ref_effect`, `estimate_range_km`)
+- [x] `_remove_reference_effect_from_vstd.py` v1.4 — TS-native `-t` mode, `--ref`, `--no-plot`
+- [x] Step 14 `--vstd_ref_scale` → `results/vstd_scaled{,_abs}` (+batch `p14_vstd_ref_scale`)
+- [x] Step 15 `--vstd_scaled` (+batch `p15_vstd_scaled`)
+- [x] Step 15 `--interactive` left-drag ref pick → `info/15ref.txt`
+- [x] Step 16 ref precedence `15ref > 13ref > 12ref`, stable point = 15ref centre,
+      `16ref.txt` records the area used
+- [x] Step 16 `--auto_spatial` (estimates `-s` from a vel_mskd semivariogram; +batch `p16_auto_spatial`)
+- [x] Both batch mechanisms; `tests/test_vstd_ref_scale.py`; SKILL/CHANGELOG updated
+
 ## LiCSBAS2 (upstream, separate project) - tracking round 1, 2026-12-21
 Decision log: `LICSBAS2_UPDATES.md` · skill: `licsbas2-track` · tool: `./track_licsbas2.sh`
 - [ ] **user decision -> then implement** (round-1 candidates, all verified as real gaps):
   - [ ] `caf29de` (#185) step 16: reference TS to stable ref with the **unfiltered** cum
         (v3 currently references the *filtered* value; correct line exists commented out)
-  - [ ] `ab3f6e5` (#182) step 12: add `--keep_ifg_list` (keep listed ifgs even if flagged bad)
+  - [x] `ab3f6e5` (#182) step 12: add `--keep_ifg_list` (keep listed ifgs even if flagged bad) — **done 2026-12-21** (see CHANGELOG)
   - [ ] `f0bbc8b` (#186) tools_lib: atomic download writes (tmp+rename; retry already present)
   - [ ] `be6a95f` (#180) step 14: make `vstd` optional + off by default (align step 15 + batch vars)
   - [ ] `f0bd592` (#184) step 16: LP-in-time = linear LSQ fit (`--n_lsq_t`, default 9; `-y` = legacy gaussian)

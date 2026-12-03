@@ -103,6 +103,36 @@ regenerated after an upgrade.
 decision log `LICSBAS2_UPDATES.md`) — report/recommend first, code only after the
 user approves which LiCSBAS2 commits to incorporate.
 
+## Velocity uncertainty & reference selection (v3, 2026-12)
+- **`licsbas/variogram_lib.py`** — semivariogram core (scipy only; no utm/pyproj):
+  spherical/exponential/linear fit of "uncertainty vs distance from reference".
+  `scale_ref_effect(data, xres_m, yres_m)` removes the reference effect of a 2-D
+  uncertainty map; `estimate_range_km(data, xres_m, yres_m)` returns the spatial
+  correlation length of a 2-D field (velocity). Distances use the on-the-ground
+  pixel size (m); ref defaults to the median of the lowest 1 % of the map.
+- `licsbas-remove-reference-effect-from-vstd` — standalone script, works on a
+  GeoTIFF **or** a native TS (`-t TS_GEOCml*`: reads `results/vstd`, grid from
+  `info/13parameters.txt`, ref from `ref_area` or `--ref x1:x2/y1:y2`; writes
+  `results/vstd_scaled[, .png]` + `info/vstd_scaled_params.txt`; `--no-plot`).
+- Step 14 `--vstd_ref_scale` → `results/vstd_scaled{,_abs}` + params
+  (batch: `p14_vstd_ref_scale` / `p14_vstd_ref_scale="y"`).
+- Step 15 `--vstd_scaled` → uses `results/vstd_scaled` if present
+  (`swap_to_vstd_scaled`); batch `p15_vstd_scaled`.
+- **Interactive ref pick (step 15 `--interactive`)**: left-drag a box on the
+  vel / vel.mskd panel → live black ref box + ref-area text; on **Apply** the
+  chosen area is saved to `info/15ref.txt` (`save_refarea_15`, format
+  `x1:x2/y1:y2`).
+- Step 16: ref precedence **`15ref.txt > 13ref.txt > 12ref.txt`**
+  (`read_refarea`); the stable point is the 15ref centre (or min-RMS pixel
+  otherwise) and the area actually used is always written to `16ref.txt`.
+  `--auto_spatial` sets the spatial window `-s` (km, clipped 0.5-25) from a
+  semivariogram of `results/vel_mskd` (batch `p16_auto_spatial`; ignored if
+  `-s` is given explicitly).
+- **Rule 9 applies**: all four options exist in `batch_LiCSBAS.sh` (y/n vars
+  `p14_vstd_ref_scale`, `p15_vstd_scaled`, `p16_auto_spatial`) AND in
+  `licsbas/batch.py` (`BatchConfig.p14_vstd_ref_scale`, `p15_vstd_scaled`,
+  `p16_auto_spatial`). Tests: `tests/test_vstd_ref_scale.py`.
+
 ## NISAR data access (optional, experimental)
 - `licsbas-01-get-geotiff-nisar`: ASF bbox search + streamed download of NISAR
   CSL2 **GUNW `.h5`** (LiCSBAS uses GUNW only — **GSLC is not used at all**)

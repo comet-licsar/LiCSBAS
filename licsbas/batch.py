@@ -225,6 +225,7 @@ class BatchConfig:
     p12_nullify: bool = False            # "y" recommended
     p12_nullify_fix_ref: bool = False
     p12_rm_ifg_list: str = ""
+    p12_keep_ifg_list: str = ""  # LiCSBAS2 ab3f6e5 #182
     p12_skippngs: bool = False
 
     p13_GEOCmldir: str = ""
@@ -267,6 +268,9 @@ class BatchConfig:
     p15_n_gap_use_merged: bool = True
     p15_vmin: str = ""
     p15_vmax: str = ""
+    p14_vstd_ref_scale: bool = False  # step 14: remove reference effect -> results/vstd_scaled
+    p15_vstd_scaled: bool = False     # step 15: use results/vstd_scaled if present
+    p16_auto_spatial: bool = False    # step 16: --auto_spatial (estimates -s from a velocity semivariogram)
     p15_keep_isolated: bool = False
     p15_noautoadjust: bool = False
 
@@ -628,6 +632,7 @@ def build_pipeline(cfg: BatchConfig) -> List[BatchStep]:
             if cfg.p12_skippngs:
                 argv.append("--nopngs")
             _add(argv, "--rm_ifg_list", cfg.p12_rm_ifg_list)
+            _add(argv, "--keep_ifg_list", cfg.p12_keep_ifg_list)
             if cfg.n_para:
                 argv += ["--n_para", str(cfg.n_para)]
             add("12", argv)
@@ -714,6 +719,8 @@ def build_pipeline(cfg: BatchConfig) -> List[BatchStep]:
             argv.append("--gpu")
         if cfg.eqoffs and not sbovl:
             argv.append("--skipexisting")
+        if cfg.p14_vstd_ref_scale:
+            argv.append("--vstd_ref_scale")
         add("14", argv)
 
     # ---------------- step 15 ----------------
@@ -743,11 +750,15 @@ def build_pipeline(cfg: BatchConfig) -> List[BatchStep]:
             argv.append("--sbovl")
         if cfg.p15_n_gap_use_merged:
             argv.append("--n_gap_use_merged")
+        if cfg.p15_vstd_scaled:
+            argv.append("--vstd_scaled")
         add("15", argv)
 
     # ---------------- step 16 ----------------
     if start <= 16 <= end:
         argv = ["-t", cfg.p16_TSdir or TSdir]
+        if cfg.p16_auto_spatial and not cfg.p16_filtwidth_km:
+            argv.append("--auto_spatial")
         _add(argv, "-s", cfg.p16_filtwidth_km)
         _add(argv, "-y", cfg.p16_filtwidth_yr)
         _add(argv, "-r", cfg.p16_deg_deramp)

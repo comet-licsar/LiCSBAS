@@ -17,6 +17,32 @@
 
 ## [unreleased] — branch `towards-v3`
 
+### 2026-12-21 (semivariogram ref-chain + interactive ref + auto spatial)
+- **`licsbas/variogram_lib.py`** (new): shared semivariogram core (scipy-only,
+  no utm/pyproj) with `scale_ref_effect()` (remove the reference effect from a
+  2-D uncertainty map) and `estimate_range_km()` (spatial correlation length of
+  a 2-D field).
+- `licsbas/scripts/_remove_reference_effect_from_vstd.py` (v1.4): can now start
+  from a native TS (``-t TS_GEOCml*``: reads `results/vstd`, grid from
+  `13parameters.txt`, ref from `ref_area`); writes `results/vstd_scaled`,
+  `vstd_scaled.png` and `info/vstd_scaled_params.txt`; new `--ref x1:x2/y1:y2`,
+  `--no-plot`; legacy GeoTIFF path intact.
+- Step 14 `--vstd_ref_scale` → `results/vstd_scaled{,_abs}` + params;
+  batch: `p14_vstd_ref_scale`.
+- Step 15 `--vstd_scaled` → uses `results/vstd_scaled` if present (via
+  `swap_to_vstd_scaled`); batch: `p15_vstd_scaled`.
+- Step 15 `--interactive`: **left-drag a box on the vel/vel.mskd panel to pick
+  the TS ref area** (plain left-mouse drag, same idea as `_plot_ts.py`); live
+  black ref box; on Apply → `info/15ref.txt` (`save_refarea_15`).
+- Step 16: ref precedence **`15ref.txt > 13ref.txt > 12ref.txt`** (via
+  `read_refarea`); the stable point is the 15ref centre (else min-RMS pixel)
+  and the area used is written to `16ref.txt`; new `--auto_spatial` estimates
+  ``-s`` (km, clipped 0.5-25) from a semivariogram of `results/vel_mskd`;
+  batch: `p16_auto_spatial`.
+- All four options mirrored in BOTH batch mechanisms (rule 9). New tests
+  `tests/test_vstd_ref_scale.py` (core + script + picker + ref-area parsing +
+  range estimate).
+
 ### 2026-12-20 (LiCSBAS2-upstream tracking routine - report phase)
 NEW (no InSAR code changes this pass): a controlled routine to review the
 separate upstream project **LiCSBAS2** (yumorishita/LiCSBAS2) without letting

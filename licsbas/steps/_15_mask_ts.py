@@ -25,7 +25,7 @@ Outputs in TS_GEOCml*/
 =====
 Usage
 =====
-LiCSBAS15_mask_ts.py -t tsadir [-c coh_thre] [-u n_unw_r_thre] [-v vstd_thre]
+LiCSBAS15_mask_ts.py -t tsadir [-c coh_thre] [-u n_unw_r_thre] [-v vstd_thre] [--vstd_scaled]
   [-T maxTlen_thre] [-g n_gap_thre] [-s stc_thre] [-i n_ifg_noloop_thre]
   [-l n_loop_err_thre] [-r resid_rms_thre] [--vmin float] [--vmax float]
   [--keep_isolated] [--noautoadjust] [--avg_phase_bias float] [--n_gap_use_merged]
@@ -35,6 +35,9 @@ LiCSBAS15_mask_ts.py -t tsadir [-c coh_thre] [-u n_unw_r_thre] [-v vstd_thre]
  -u  Threshold of n_unw (number of used unwrap data)
      (Note this value is ratio to the number of images; i.e., 1.5*n_im)
  -v  Threshold of vstd (std of the velocity (mm/yr))
+ --vstd_scaled  If results/vstd_scaled exists (step 14 --vstd_ref_scale, or the
+       `licsbas-remove-reference-effect-from-vstd` script), use it in place of vstd;
+       the -v threshold then applies to the scaled values.
  -T  Threshold of maxTlen (max time length of connected network (year))
  -g  Threshold of n_gap (number of gaps in network)
  -s  Threshold of stc (spatio-temporal consistency (mm))
@@ -164,6 +167,27 @@ def add_subplot(fig, i, data, vmin, vmax, cmap, title, refarea = None, refcolor 
 #%% Make mask (thresholds -> mask product) - shared by the normal and the
 #%% interactive (--interactive) modes
 #%% ---------------------------------------------------------------------------
+def save_refarea_15(area, infodir):
+    """Write the user-chosen TS reference area to info/15ref.txt (x1:x2/y1:y2)."""
+    rx1, rx2, ry1, ry2 = [int(v) for v in area]
+    ref15file = os.path.join(infodir, '15ref.txt')
+    with open(ref15file, 'w') as f:
+        print('{}:{}/{}:{}  # chosen interactively in step 15 (LiCSBAS v3)'.format(
+            rx1, rx2, ry1, ry2), file=f)
+    return ref15file
+
+
+def swap_to_vstd_scaled(names, resultsdir, opt):
+    """If requested and available, replace 'vstd' by 'vstd_scaled' in the load list."""
+    if opt and 'vstd' in names:
+        vscfile = os.path.join(resultsdir, 'vstd_scaled')
+        if os.path.exists(vscfile):
+            return [n if n != 'vstd' else 'vstd_scaled' for n in names]
+        print('WARNING - --vstd_scaled was given but {} does not exist; using vstd.'.format(vscfile),
+              file=sys.stderr, flush=True)
+    return list(names)
+
+
 def make_mask(names, gt_lt, data_dict, vel, bool_nan, n_pt_all, thre_dict, auto_adjust=True, verbose=True):
     """Compute the per-index mask product (1: valid, 0: masked) from the thresholds.
 
@@ -274,6 +298,11 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
 
     With wait=False it returns the initial thresholds immediately (no blocking;
     useful in notebooks and tests).
+
+    Left-dragging a box on either velocity panel (vel / vel.mskd) selects the TS
+    reference area (same idea as _plot_ts.py, plain left-mouse drag). On Apply the
+    chosen area is returned as '_refarea' and main() saves it to info/15ref.txt
+    (used with precedence by step 16).
     """
     from matplotlib import gridspec
     from matplotlib.patches import Rectangle
@@ -353,7 +382,8 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
             name, min(max(threshold, lo), hi))
         slider_limits[name] = (slider_lo, slider_hi, lo, hi, lo == hi)
 
-    state = {'thre': initial_thresholds, 'applied': wait}
+    state = {'thre': initial_thresholds, 'applied': wait,
+             'refarea': [int(v) for v in ref13area] if ref13area is not None else None}
     if wait:
         state['applied'] = False
     else:
@@ -376,8 +406,11 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
                 lw, rx1, rx2, ry1, ry2 = 2, rx1-1, rx2+1, ry1-1, ry2+1
             else:
                 lw = 1
-            ax.add_patch(Rectangle((rx1-0.5, ry1-0.5), rx2-rx1, ry2-ry1, fill=False,
-                                   edgecolor=refcolor, linewidth=lw))
+            patch = Rectangle((rx1-0.5, ry1-0.5), rx2-rx1, ry2-ry1, fill=False,
+                              edgecolor=refcolor, linewidth=lw)
+            if refcolor == 'black':
+                patch._licsbas_ref = True  # replaceable by the interactive ref-drag
+            ax.add_patch(patch)
         return im
 
     ### Top row: mask / vel / vel.mskd, with the velocity colorbar shared.
@@ -487,6 +520,62 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
 
     vel_range_slider.on_changed(update_velocity_limits)
 
+    ### Reference-area selection: left-drag a box on the velocity panels
+    height, width = vel.shape
+    ref_patch_axes = [ax_mask, ax_vel, ax_vmskd]
+
+    def _draw_ref(ax_):
+        for patch in list(ax_.patches):
+            if getattr(patch, '_licsbas_ref', False):
+                patch.remove()
+        ra = state['refarea']
+        if ra is None:
+            return
+        rx1, rx2, ry1, ry2 = ra
+        if (rx2 - rx1) < 5 and (ry2 - ry1) < 5:
+            lw, rx1, rx2, ry1, ry2 = 2, rx1-1, rx2+1, ry1-1, ry2+1
+        else:
+            lw = 1
+        patch = Rectangle((rx1-0.5, ry1-0.5), rx2-rx1, ry2-ry1, fill=False,
+                          edgecolor='black', linewidth=lw)
+        patch._licsbas_ref = True
+        ax_.add_patch(patch)
+
+    def _ref_drag(eclick, erelease):
+        x1, x2 = sorted((float(eclick.xdata), float(erelease.xdata)))
+        y1, y2 = sorted((float(eclick.ydata), float(erelease.ydata)))
+        if x1 == x2 or y1 == y2:
+            print('Please draw a box with some extent.', flush=True)
+            return
+        xx1 = int(min(max(int(round(x1)), 0), width - 1))
+        xx2 = int(min(max(int(round(x2)), 0), width - 1))
+        yy1 = int(min(max(int(round(y1)), 0), height - 1))
+        yy2 = int(min(max(int(round(y2)), 0), height - 1))
+        if np.all(np.isnan(np.asarray(vel)[yy1:yy2+1, xx1:xx2+1])):
+            print('Selected ref {}:{}/{}:{} has all-nan velocity!! Reselect a different area.'.format(
+                xx1, xx2, yy1, yy2), flush=True)
+            return
+        state['refarea'] = [xx1, xx2, yy1, yy2]
+        for ax_ in ref_patch_axes:
+            _draw_ref(ax_)
+        sup_ref.set_text('Ref area: {}:{}/{}:{}   (left-drag on the vel panels to change it; '
+                         'saved to info/15ref.txt on Apply)'.format(xx1, xx2, yy1, yy2))
+        fig.canvas.draw_idle()
+
+    from matplotlib.widgets import RectangleSelector
+    for ax_ in (ax_vel, ax_vmskd):
+        RectangleSelector(ax_, _ref_drag, useblit=True, button=[1],
+                          spancoords='pixels', interactive=False)
+    if state['refarea'] is not None:
+        sup_ref = fig.text(1.0, 0.015,
+                           'Ref area: {}:{}/{}:{}   (left-drag on the vel panels to change it; '
+                           'saved to info/15ref.txt on Apply)'.format(*state['refarea']),
+                           fontsize=9, ha='right', va='bottom')
+    else:
+        sup_ref = fig.text(1.0, 0.015,
+                           'No ref area yet - left-drag a box on the vel panels to select one.',
+                           fontsize=9, ha='right', va='bottom')
+
     ### bind sliders: value -> state, then refresh everything
     for info in ind_info:
         def on_change(event, info=info):
@@ -515,18 +604,20 @@ def interactive_threshold_picker(names, units, gt_lt, thre_dict, data_dict, vel,
     sup = fig.suptitle('', fontsize=11, x=0.5)
     refresh()
 
+    _refarea = tuple(state['refarea']) if state['refarea'] is not None else None
+
     if not wait:
         ## dry-run / notebook-instantiation mode: return the current (initial) thresholds
         plt.close(fig)
         return dict(state['thre'], _vmin=float(vel_range_slider.val[0]),
-                    _vmax=float(vel_range_slider.val[1]))
+                    _vmax=float(vel_range_slider.val[1]), _refarea=_refarea)
 
     plt.show(block=True)
     if not state['applied']:
         print('\nInteractive mask setting was cancelled.', flush=True)
         return None
     thre = dict(state['thre'], _vmin=float(vel_range_slider.val[0]),
-                _vmax=float(vel_range_slider.val[1]))
+                _vmax=float(vel_range_slider.val[1]), _refarea=_refarea)
     if n_im and 'n_unw' in thre:
         thre['n_unw_r'] = thre['n_unw']/float(n_im)
     return thre
@@ -556,6 +647,7 @@ def main(argv=None):
     sbovl = False
     sbovl_abs = False
     interactive = False
+    vstd_scaled_opt = False
     cmap_vel = cmc.roma.reversed()
     cmap_noise = 'viridis'
     cmap_noise_r = 'viridis_r'
@@ -565,7 +657,7 @@ def main(argv=None):
     #%% Read options
     try:
         try:
-            opts, args = getopt.getopt(argv[1:], "ht:c:u:v:g:i:l:L:r:T:s:", ["version", "help", "vmin=", "vmax=", "avg_phase_bias=", "use_coh_freq", "keep_isolated", "noautoadjust","n_gap_use_merged","sbovl", "sbovl_abs", "tide", "iono", "interactive"])
+            opts, args = getopt.getopt(argv[1:], "ht:c:u:v:g:i:l:L:r:T:s:", ["version", "help", "vmin=", "vmax=", "avg_phase_bias=", "use_coh_freq", "keep_isolated", "noautoadjust","n_gap_use_merged","sbovl", "sbovl_abs", "tide", "iono", "interactive", "vstd_scaled"])
         except getopt.error as msg:
             raise Usage(msg)
         for o, a in opts:
@@ -617,6 +709,8 @@ def main(argv=None):
                 sbovl_abs = True
             elif o == '--interactive':
                 interactive = True
+            elif o == '--vstd_scaled':
+                vstd_scaled_opt = True
             # elif o == '--tide':
             #     tide = True
             # elif o == '--iono':
@@ -664,6 +758,7 @@ def main(argv=None):
         names = ['coh_avg', 'n_unw', 'vstd', 'maxTlen', ngapfile, 'stc', 'n_ifg_noloop', 'n_loop_err', 'resid_rms']
     else:
         raise Usage('no n_loop_err information - cancelling. Please rerun step 12 or contact dev team on recommendations how to skip this step.')
+    names = swap_to_vstd_scaled(names, resultsdir, vstd_scaled_opt)
     units = ['', '', 'mm/yr', 'yr', '', 'mm', '', '', 'mm']
     if sbovl:
         gt_lt = ['lt', 'lt', 'gt', 'lt', 'gt', 'gt', 'gt', 'gt'] 
@@ -795,6 +890,11 @@ def main(argv=None):
             return 2
         vmin = chosen.pop('_vmin', vmin)
         vmax = chosen.pop('_vmax', vmax)
+        ref15 = chosen.pop('_refarea', None)
+        if ref15 is not None:
+            ref15file = save_refarea_15(ref15, infodir)
+            ref13x1, ref13x2, ref13y1, ref13y2 = ref15  # reflect the new ref in this run's plots
+            print('\nRef area saved to info/15ref.txt - step 16 will use it as the TS reference.', flush=True)
         for k, v in chosen.items():
             thre_dict[k] = v
         if 'n_unw' in thre_dict and n_im:

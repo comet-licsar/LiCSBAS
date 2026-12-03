@@ -48,6 +48,8 @@ Outputs in TS_GEOCml*/ :
    - 12bad_ifg.txt       : List of bad ifgs to be removed in further processing
    - 12network_gap_info.txt : Information of gaps in network
    - 12no_loop_ifg.txt   : List of ifgs with no loop
+   - keep_ifg_man.txt    : List of ifgs manually kept (--keep_ifg_list)
+   - rm_ifg_man.txt      : List of ifgs manually removed (--rm_ifg_list)
                            Recommend to check the quality manually.
  - results/
    - n_unw[.png]      : Number of available unwrapped data to be used
@@ -70,7 +72,7 @@ Outputs in TS_GEOCml*/ :
 Usage
 =====
 LiCSBAS12_loop_closure.py -d ifgdir [-t tsadir] [-l loop_thre] [--multi_prime]
- [--rm_ifg_list file] [--n_para int] [--nullify] [--ref_approx lon/lat] [--nopngs] [--nullify_skip_backup] [--nullify_fix_ref] [--nullify_aggressive] [--sbovl]
+ [--rm_ifg_list file] [--keep_ifg_list file] [--n_para int] [--nullify] [--ref_approx lon/lat] [--nopngs] [--nullify_skip_backup] [--nullify_fix_ref] [--nullify_aggressive] [--sbovl]
 
  -d  Path to the GEOCml* dir containing stack of unw data
      (or, with --sbovl: stack of sbovl data, yyyymmdd_yyyymmdd.sbovldiff.adf.mm).
@@ -79,6 +81,9 @@ LiCSBAS12_loop_closure.py -d ifgdir [-t tsadir] [-l loop_thre] [--multi_prime]
      Default: 1.5 rad, or 50 mm with --sbovl)
  --multi_prime  Multi Prime mode (take into account bias in loop)
  --rm_ifg_list  Manually remove ifgs listed in a file
+ --keep_ifg_list  Manually keep ifgs listed in a file even if identified as bad
+                  by loop closure (e.g., 2 good ifgs in a single loop with a bad ifg).
+                  Ifgs with no data at the ref point are still removed.
  --n_para  Number of parallel processing (Default: # of usable CPU)
  --nullify Nullify values causing loop residuals above the nullify threshold, per-pixel
  --ref_approx  Approximate geographic coordinates for reference area (lon/lat)
@@ -184,6 +189,7 @@ def main(argv=None):
     multi_prime = False
     sbovl = False
     rm_ifg_list = []
+    keep_ifg_list = []  # LiCSBAS2 ab3f6e5 #182
     nullify = False
     nullify_fix_ref = False
     ref_approx = False
@@ -207,7 +213,7 @@ def main(argv=None):
         try:
             opts, args = getopt.getopt(argv[1:], "hd:t:l:",
                                        ["help", "multi_prime", "sbovl", "nullify", "nullify_fix_ref", "nullify_aggressive", "skip_pngs", "nopngs",
-                                        "rm_ifg_list=", "n_para=", "ref_approx=", "nullify_skip_backup", "nullify_threshold="])
+                                        "rm_ifg_list=", "keep_ifg_list=", "n_para=", "ref_approx=", "nullify_skip_backup", "nullify_threshold="])
         except getopt.error as msg:
             raise Usage(msg)
         for o, a in opts:
@@ -226,6 +232,8 @@ def main(argv=None):
                 multi_prime = True
             elif o == '--rm_ifg_list':
                 rm_ifg_list = a
+            elif o == '--keep_ifg_list':
+                keep_ifg_list = a
             elif o == '--n_para':
                 n_para = int(a)
             elif o == '--nullify':
@@ -252,6 +260,14 @@ def main(argv=None):
             raise Usage('No slc.mli.par file exists in {}!'.format(ifgdir))
         if rm_ifg_list and not os.path.exists(rm_ifg_list):
             raise Usage('No {} exists!'.format(rm_ifg_list))
+        if keep_ifg_list and not os.path.exists(keep_ifg_list):
+            raise Usage('No {} exists!'.format(keep_ifg_list))
+        if rm_ifg_list and keep_ifg_list:
+            rm_keep_ifg = sorted(set(io_lib.read_ifg_list(rm_ifg_list)) &
+                                 set(io_lib.read_ifg_list(keep_ifg_list)))
+            if rm_keep_ifg:
+                raise Usage('{} in both {} and {}!'.format(
+                    ' '.join(rm_keep_ifg), rm_ifg_list, keep_ifg_list))
 
         ### Unit-dependent defaults (only when the user has not set them)
         if loop_thre is None:
@@ -439,6 +455,25 @@ def main(argv=None):
             rm_ifg = []
             bad_ifg = bad_ifg1
 
+    ### Keep manually indicated ifg (LiCSBAS2 ab3f6e5 #182)
+    if keep_ifg_list:
+        keep_ifg = io_lib.read_ifg_list(keep_ifg_list)
+        bad_ifg = list(set(bad_ifg) - set(keep_ifg))
+        if 'bad_ifg1' in locals():
+            bad_ifg1 = list(set(bad_ifg1) - set(keep_ifg))  # for loop_info.txt
+        keep_ifgfile = os.path.join(loopdir, 'keep_ifg_man.txt')
+        print("\nFollowing ifgs are manually kept by {}:".format(
+            keep_ifg_list), flush=True)
+        with open(keep_ifgfile, 'w') as f:
+            for i in sorted(keep_ifg):
+                print('{}'.format(i), file=f)
+                if i in ifgdates:
+                    print('{}'.format(i), flush=True)
+                else:
+                    print('{} (not used because removed in step11 or not exist)'.format(i), flush=True)
+    else:
+        keep_ifg = []
+
     ### Compute n_unw without bad_ifg11 and bad_ifg
     n_unw = np.zeros((length, width), dtype=np.int16)
     for ifgd in ifgdates:
@@ -584,13 +619,21 @@ def main(argv=None):
                 print('error in updated refpoint selection approach. reverting to original licsbas approach')
                 # loop_ph_rms_points_masked = realphrms
                 refyx = np.where(loop_ph_rms_points_masked == np.nanmin(loop_ph_rms_points_masked))
-                refy1 = refyx[0][0]  # start from 0, not 1
-                refx1 = refyx[1][0]
+                if refyx[0].size == 0: ## all nan (e.g. no closed loops remain after --keep_ifg_list)
+                    print('WARNING: no finite loop-closure statistic at max-n_unw pixels; using scene centre for the ref point', flush=True)
+                    refy1, refx1 = int(length/2), int(width/2)
+                else:
+                    refy1 = refyx[0][0]  # start from 0, not 1
+                    refx1 = refyx[1][0]
         else:
             print('debug: using orig LiCSBAS approach for ref point selection')
             refyx = np.where(loop_ph_rms_points_masked == np.nanmin(loop_ph_rms_points_masked))
-            refy1 = refyx[0][0]  # start from 0, not 1
-            refx1 = refyx[1][0]
+            if refyx[0].size == 0: ## all nan (e.g. no closed loops remain after --keep_ifg_list)
+                print('WARNING: no finite loop-closure statistic at max-n_unw pixels; using scene centre for the ref point', flush=True)
+                refy1, refx1 = int(length/2), int(width/2)
+            else:
+                refy1 = refyx[0][0]  # start from 0, not 1
+                refx1 = refyx[1][0]
 
         refy2 = refy1 + 1
         refx2 = refx1 + 1
@@ -627,6 +670,8 @@ def main(argv=None):
         unw_ref[unw_ref == 0] = np.nan  # Fill 0 with nan
         if np.all(np.isnan(unw_ref)):
             noref_ifg.append(ifgd)
+            if ifgd in keep_ifg:
+                print('\n{} is removed even though manually kept because no data at the ref point.'.format(ifgd), flush=True)
 
     bad_ifgfile = os.path.join(loopdir, 'bad_ifg_noref.txt')
     with open(bad_ifgfile, 'w') as f:
@@ -670,6 +715,7 @@ def main(argv=None):
 
     # %% Output all bad ifg list and identify remaining candidate of bad ifgs
     ### Merge bad ifg, bad_ifg2, noref_ifg
+    bad_ifg2 = list(set(bad_ifg2) - set(keep_ifg))  # LiCSBAS2 ab3f6e5 #182
     bad_ifg_all = list(set(bad_ifg + bad_ifg2 + noref_ifg))  # Remove multiple
     bad_ifg_all.sort()
 
@@ -761,6 +807,9 @@ def main(argv=None):
     if rm_ifg_list:
         print('# +: Removed by manually indicating in {}'.format(rm_ifg_list),
               file=f)
+    if keep_ifg_list:
+        print('# Ifgs manually kept by {} are not regarded as removed'.format(
+            keep_ifg_list), file=f)
     print('# /: Candidates of bad loops but causative ifgs unidentified',
           file=f)
     print('# image1   image2   image3 RMS w/oref  w/ref', file=f)

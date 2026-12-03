@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 
-This script applies spatio-temporal filter (HP in time and LP in space with gaussian kernel, same as StaMPS) to the time series of displacement. Deramping (1D, bilinear, or 2D polynomial) can also be applied if -r option is used. Topography-correlated components (linear with elevation) can also be subtracted with --hgt_linear option simultaneously with deramping before spatio-temporal filtering. The impact of filtering (deramp and linear elevation as well) can be visually checked by showing 16filt*/*png. A stable reference point is determined after the filtering as well as Step 1-3.
+This script applies spatio-temporal filter (HP in time and LP in space with gaussian kernel, same as StaMPS) to the time series of displacement. Deramping (1D, bilinear, or 2D polynomial) can also be applied if -r option is used. Topography-correlated components (linear with elevation) can also be subtracted with --hgt_linear option simultaneously with deramping before spatio-temporal filtering. The impact of filtering (deramp and linear elevation as well) can be visually checked by showing 16filt*/*png. A stable reference point is determined after the filtering as well as Step 13, and the filtered time series and velocity are referenced to it (i.e., 0 there). The re-referencing subtracts cum_filt at the ref point (not cum_org) - verified equivalent to the LiCSBAS2 caf29de (#185) fix.
 
 ===============
 Input & output files
@@ -31,13 +31,16 @@ Outputs in TS_GEOCml*/ :
    - vintercept.filt.mskd[.png]
  - info/
    - 16parameters.txt        : List of used parameters
-   - 16ref.txt[.kml]         : Auto-determined stable ref point
+   - 16ref.txt[.kml]         : The stable ref area actually used
+                                (auto-determined min-RMS point, or info/15ref.txt -
+                                which takes precedence when present and was chosen
+                                with step 15 --interactive)
    - 16rms_cum_wrt_med[.png] : RMS of cum wrt median used for ref selection
 
 =====
 Usage
 =====
-LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg]
+LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg] [--auto_spatial]
  [--hgt_linear] [--hgt_min int] [--hgt_max int] [--demerr] [--nomask] [--n_para int]
  [--range x1:x2/y1:y2 | --range_geo lon1/lon2/lat1/lat2]
  [--ex_range x1:x2/y1:y2 | --ex_range_geo lon1/lon2/lat1/lat2]
@@ -45,6 +48,10 @@ LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg]
 
  -t  Path to the TS_GEOCml* dir.
  -s  Width of spatial filter in km (Default: 2 km)
+ --auto_spatial
+     Estimate the spatial correlation length of the velocity field with a
+     semivariogram fit (licsbas/variogram_lib.py) and use it as -s (clipped to
+     0.5-25 km). Ignored if -s is given explicitly.
  -y  Width of temporal filter in yr (Default: auto, avg_interval*3)
  -r  Degree of deramp [1, bl, 2] (Default: no deramp)
      1: 1d ramp, bl: bilinear, 2: 2d polynomial
@@ -155,6 +162,13 @@ class Usage(Exception):
         self.msg = msg
 
 
+def read_refarea(reffile):
+    """Parse a ref-area file ('x1:x2/y1:y2') into [x1, x2, y1, y2] ints."""
+    with open(reffile, "r") as f:
+        area = f.read().split()[0]
+    return [int(v) for v in re.split('[:/]', area)]
+
+
 #%% Main
 def main(argv=None):
 
@@ -176,6 +190,8 @@ def main(argv=None):
     #%% Set default
     tsadir = []
     filtwidth_km = 2
+    auto_spatial = False
+    _s_explicit = False
     filtwidth_yr = []
     deg_ramp = []
     hgt_linearflag = False
@@ -222,7 +238,7 @@ def main(argv=None):
             opts, args = getopt.getopt(argv[1:], "ht:s:y:r:",
                            ["help", "demerr", "hgt_linear", "hgt_min=", "hgt_max=",
                             "nomask", "interpolate_nans", "nofilter", "n_para=", "range=", "range_geo=",
-                            "ex_range=", "ex_range_geo=", "gpu", "from_model=", "nopngs", "sbovl", "sbovl_abs", "naming"])
+                            "ex_range=", "ex_range_geo=", "gpu", "from_model=", "nopngs", "sbovl", "sbovl_abs", "naming", "auto_spatial"])
         except getopt.error as msg:
             raise Usage(msg)
         for o, a in opts:
@@ -233,12 +249,15 @@ def main(argv=None):
                 tsadir = a
             elif o == '-s':
                 filtwidth_km = float(a)
+                _s_explicit = True
             elif o == '-y':
                 filtwidth_yr = float(a)
             elif o == '-r':
                 deg_ramp = a
             elif o == '--demerr':
                 demerrflag = True
+            elif o == '--auto_spatial':
+                auto_spatial = True
             elif o == '--hgt_linear':
                 hgt_linearflag = True
             elif o == '--hgt_min':
@@ -319,6 +338,25 @@ def main(argv=None):
 
     pixsp_r = float(io_lib.get_param_par(inparmfile, 'pixel_spacing_r'))
     pixsp_a = float(io_lib.get_param_par(inparmfile, 'pixel_spacing_a'))
+    ### Optional: estimate the spatial filter width from a semivariogram of the velocity field
+    if auto_spatial and not _s_explicit:
+        from licsbas import variogram_lib as vg
+        velcand = os.path.join(resultsdir, 'vel_mskd')
+        if not os.path.exists(velcand):
+            print('WARNING - --auto_spatial needs results/vel_mskd (run step 15 first); '
+                  'falling back to -s {} km'.format(filtwidth_km), file=sys.stderr, flush=True)
+        else:
+            try:
+                Lm = int(io_lib.get_param_par(inparmfile, 'azimuth_lines'))
+                Wm = int(io_lib.get_param_par(inparmfile, 'range_samples'))
+                vel2d = np.fromfile(velcand, dtype=np.float32).reshape((Lm, Wm))
+                vres = vg.estimate_range_km(vel2d, pixsp_r, pixsp_a)
+                filtwidth_km = float(min(max(round(vres['range_km'], 1), 0.5), 25.0))
+                print('\n--auto_spatial: semivariogram of vel_mskd -> {} -> using -s {} km'.format(
+                    vg.params_str(vres['result'], vres['model']), filtwidth_km), flush=True)
+            except Exception as e:
+                print('WARNING - --auto_spatial failed ({}); using -s {} km'.format(e, filtwidth_km),
+                      file=sys.stderr, flush=True)
     x_stddev = filtwidth_km*1000/pixsp_r
     y_stddev = filtwidth_km*1000/pixsp_a
 
@@ -410,15 +448,20 @@ def main(argv=None):
         
         if not sbovl_abs: 
             infodir = os.path.join(tsadir, 'info')
-            ref13file = os.path.join(infodir, '13ref.txt')
+            ### Precedence: 15ref.txt (chosen with step 15 --interactive) > 13ref.txt
+            ref15file = os.path.join(infodir, '15ref.txt')
+            use_ref15 = os.path.exists(ref15file)
+            if use_ref15:
+                ref13x1, ref13x2, ref13y1, ref13y2 = read_refarea(ref15file)
+                print('Using info/15ref.txt (chosen with step 15 --interactive) as the TS reference area: '
+                      '{}:{}/{}:{}'.format(ref13x1, ref13x2, ref13y1, ref13y2), flush=True)
+            else:
+                ref13x1, ref13x2, ref13y1, ref13y2 = read_refarea(os.path.join(infodir, '13ref.txt'))
             ref12file = os.path.join(infodir, '12ref.txt')
-            with open(ref13file, "r") as f:
-                ref13area = f.read().split()[0]  # str, x1/x2/y1/y2
-            with open(ref12file, "r") as f:
-                ref12area = f.read().split()[0]  # str, x1/x2/y1/y2
-
-            ref13x1, ref13x2, ref13y1, ref13y2 = [int(s) for s in re.split('[:/]', ref13area)]
-            ref12x1, ref12x2, ref12y1, ref12y2 = [int(s) for s in re.split('[:/]', ref12area)]
+            if os.path.exists(ref12file):
+                ref12x1, ref12x2, ref12y1, ref12y2 = read_refarea(ref12file)
+            else:
+                ref12x1, ref12x2, ref12y1, ref12y2 = (None, None, None, None)
 
             # --- Reference: Cumulative displacement ---
             refpoint_cum_org = np.nanmean(cum_org[:, ref13y1:ref13y2, ref13x1:ref13x2], axis=(1,2))
@@ -820,9 +863,14 @@ def main(argv=None):
         #
         #TODO I have closed here as I get some nan errors for sbovl rms_cum_wrt_med = nan,  refy1s, refx1s = refy1s[0], refx1s[0] ## Only first index IndexError: index 0 is out of bounds for axis 0 with size 0
         ### Find stable reference
-        min_rms = np.nanmin(rms_cum_wrt_med)
-        refy1s, refx1s = np.where(rms_cum_wrt_med==min_rms)
-        refy1s, refx1s = refy1s[0], refx1s[0] ## Only first index
+        if use_ref15:
+            ### user-chosen ref area (15ref.txt): use its center pixel as the stable ref
+            refy1s = int(round((ref13y1 + ref13y2) / 2.0))
+            refx1s = int(round((ref13x1 + ref13x2) / 2.0))
+        else:
+            min_rms = np.nanmin(rms_cum_wrt_med)
+            refy1s, refx1s = np.where(rms_cum_wrt_med==min_rms)
+            refy1s, refx1s = refy1s[0], refx1s[0] ## Only first index
         refy2s, refx2s = refy1s+1, refx1s+1
         print('Selected ref: {}:{}/{}:{}'.format(refx1s, refx2s, refy1s, refy2s), flush=True)
 

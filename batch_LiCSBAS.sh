@@ -95,6 +95,7 @@ p12_loop_thre=""	# default: 1.5 rad. With --nullify, recommended higher value (a
 p12_multi_prime="y"	# y/n. y recommended
 p12_nullify="" # y/n. y recommended
 p12_rm_ifg_list=""	# List file containing ifgs to be manually removed
+p12_keep_ifg_list=""	# List file containing ifgs to be manually kept (LiCSBAS2 ab3f6e5 #182)
 p12_skippngs="n" # y/n. n by default
 p13_nullify_noloops="" # y/n. n by default (but it is recommended to use this option with p12_nullify)
 p13_ignore_nullification="" # y/n. n by default
@@ -127,6 +128,7 @@ p16_filtwidth_km=""	# default: 2 km
 p16_filtwidth_yr=""	# default: avg_interval*3 yr
 p16_deg_deramp=""	# 1, bl, or 2. default: no deramp
 p16_demerr="n"	# y/n. default: n
+p16_auto_spatial="n"	# y/n. default: n. y: --auto_spatial (estimates -s from a semivariogram of the velocity field; ignored if -s given)
 p16_hgt_linear="n"	# y/n. default: n
 p16_hgt_min=""	# default: 200 (m)
 p16_hgt_max=""  # default: 10000 (m)
@@ -183,11 +185,13 @@ p13_n_unw_r_thre=""	# default: 1 for shorter-than-L-band-wavelength (if cometdev
 p13_keep_incfile="n"	# y/n. default: n
 p14_TSdir=""    # default: TS_$GEOCmldir
 p14_mem_size="" # default: 4000 (MB)
+p14_vstd_ref_scale="n" # y/n. default: n. y: remove the reference effect from vstd -> results/vstd_scaled
 p15_TSdir=""    # default: TS_$GEOCmldir
 p15_vmin=""	# default: auto (mm/yr)
 p15_vmax=""	# default: auto (mm/yr)
 p15_keep_isolated="n"	# y/n. default: n
 p15_noautoadjust="n" # y/n. default: n
+p15_vstd_scaled="n" # y/n. default: n. y: use results/vstd_scaled (if it exists) in place of vstd
 p16_TSdir=""    # default: TS_$GEOCmldir
 p16_nomask="n"	# y/n. default: n
 p16_n_para=$n_para   # default: # of usable CPU
@@ -483,6 +487,7 @@ if [ $start_step -le 12 -a $end_step -ge 12 ];then
       if [ $p12_nullify_fix_ref == "y" ]; then p12_op="$p12_op --nullify_fix_ref"; fi
       if [ $p12_skippngs == "y" ];then p12_op="$p12_op --nopngs"; fi
       if [ ! -z $p12_rm_ifg_list ];then p12_op="$p12_op --rm_ifg_list $p12_rm_ifg_list"; fi
+      if [ ! -z $p12_keep_ifg_list ];then p12_op="$p12_op --keep_ifg_list $p12_keep_ifg_list"; fi
       if [ ! -z $p12_n_para ];then p12_op="$p12_op --n_para $p12_n_para";
       elif [ ! -z $n_para ];then p12_op="$p12_op --n_para $n_para";fi
     
@@ -744,6 +749,7 @@ if [ $start_step -le 14 -a $end_step -ge 14 ];then
   if [ ! -z $p14_TSdir ];then p14_op="$p14_op -t $p14_TSdir";
     else p14_op="$p14_op -t $TSdir"; fi
   if [ ! -z $p14_mem_size ];then p14_op="$p14_op --mem_size $p14_mem_size"; fi
+  if [ "$p14_vstd_ref_scale" == "y" ];then p14_op="$p14_op --vstd_ref_scale"; fi
   
   if [ "$sbovl_abs" == "y" ];then p14_op="$p14_op --sbovl_abs"; #--ransac
     elif [ "$p14_sbovl" == "y" ];then p14_op="$p14_op --sbovl"; fi  
@@ -781,6 +787,7 @@ if [ $start_step -le 15 -a $end_step -ge 15 ];then
   if [ ! -z "$p15_vmax" ];then p15_op="$p15_op --vmax $p15_vmax"; fi
   if [ "$p15_keep_isolated" == "y" ];then p15_op="$p15_op --keep_isolated"; fi
   if [ "$p15_noautoadjust" == "y" ];then p15_op="$p15_op --noautoadjust"; fi
+  if [ "$p15_vstd_scaled" == "y" ];then p15_op="$p15_op --vstd_scaled"; fi
   if [ "$sbovl_abs" == "y" ];then 
     p15_op="$p15_op --sbovl_abs"; 
     # if [ "$p131_sbovl_tide" == "y" ];then
@@ -807,6 +814,7 @@ if [ $start_step -le 16 -a $end_step -ge 16 ];then
   if [ ! -z "$p16_TSdir" ];then p16_op="$p16_op -t $p16_TSdir";
     else p16_op="$p16_op -t $TSdir"; fi
   if [ ! -z "$p16_filtwidth_km" ];then p16_op="$p16_op -s $p16_filtwidth_km"; fi
+  if [ "$p16_auto_spatial" == "y" ] && [ -z "$p16_filtwidth_km" ];then p16_op="$p16_op --auto_spatial"; fi
   if [ ! -z "$p16_filtwidth_yr" ];then p16_op="$p16_op -y $p16_filtwidth_yr"; fi
   if [ ! -z "$p16_deg_deramp" ];then p16_op="$p16_op -r $p16_deg_deramp"; fi
   if [ "$p16_demerr" == "y" ];then p16_op="$p16_op --demerr"; fi

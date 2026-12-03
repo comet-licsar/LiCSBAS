@@ -21,7 +21,7 @@ Outputs in TS_GEOCml*/results/ :
 =====
 Usage
 =====
-LiCSBAS14_vel_std.py -t tsadir [-i cumfile] [--mem_size float] [--gpu] [--ransac] [--skipexisting] [--sbovl] [--sbovl_abs] 
+LiCSBAS14_vel_std.py -t tsadir [-i cumfile] [--mem_size float] [--gpu] [--ransac] [--skipexisting] [--sbovl] [--sbovl_abs] [--vstd_ref_scale] 
 
  -t  Path to the TS_GEOCml* dir.
  -i  Path to cum file (Default: cum.h5)
@@ -32,6 +32,11 @@ LiCSBAS14_vel_std.py -t tsadir [-i cumfile] [--mem_size float] [--gpu] [--ransac
  --sbovl      sbovl option
  --sbovl_abs  recalculate the absolute velocity of sbovl, referecing steps are skipped!
  --bootnum    Number of bootstrap iterations (Default: 100)
+ --vstd_ref_scale
+     Scale vstd by removing the reference effect: fit a semivariogram
+     (spherical/exponential/linear) of vstd vs distance from the reference area
+     and write results/vstd_scaled (use it in step 15 with --vstd_scaled).
+     Same core as the `licsbas-remove-reference-effect-from-vstd` script.
 """
 #%% Change log
 '''
@@ -95,12 +100,13 @@ def main(argv=None):
     sbovl = False
     sbovl_abs = False
     bootnum = 100
+    vstd_ref_scale = False
     
     #%% Read options
     try:
         try:
             opts, args = getopt.getopt(argv[1:], "ht:i:",
-                                       ["help", "mem_size=", "gpu", "ransac", "skipexisting", "sbovl", "sbovl_abs", "bootnum="])
+                                       ["help", "mem_size=", "gpu", "ransac", "skipexisting", "sbovl", "sbovl_abs", "bootnum=", "vstd_ref_scale"])
         except getopt.error as msg:
             raise Usage(msg)
         for o, a in opts:
@@ -126,6 +132,8 @@ def main(argv=None):
                 sbovl_abs = True
             elif o == '--bootnum':
                 bootnum = int(a)
+            elif o == '--vstd_ref_scale':
+                vstd_ref_scale = True
 
 
         if not tsadir:
@@ -342,6 +350,37 @@ def main(argv=None):
             cmin = np.nanpercentile(vstd, 1)
             cmax = np.nanpercentile(vstd, 99)
             plot_lib.make_im_png(vstd, pngfile, cmap_noise_r, title, cmin, cmax, cbar_label='mm/yr')
+
+            ### Optional: remove the reference effect from vstd (semivariogram scaling)
+            if vstd_ref_scale:
+                try:
+                    from licsbas import variogram_lib as vg
+                    par13 = os.path.join(infodir, '13parameters.txt')
+                    xres_m = float(io_lib.get_param_par(par13, 'pixel_spacing_r'))
+                    yres_m = float(io_lib.get_param_par(par13, 'pixel_spacing_a'))
+                    ref_px = None
+                    try:  # the TS reference area, if recorded
+                        ref_s = io_lib.get_param_par(par13, 'ref_area').split()[0].replace(':', '/')
+                        x1, x2, y1, y2 = [int(v) for v in ref_s.split('/')]
+                        ref_px = (int(round((y1 + y2) / 2)), int(round((x1 + x2) / 2)))
+                    except Exception:
+                        pass  # auto (median of the lowest 1 %)
+                    res = vg.scale_ref_effect(vstd, xres_m, yres_m, ref_px=ref_px)
+                    vstd_scaledfile = os.path.join(resultsdir, f'vstd_scaled{suffix}')
+                    res['scaled'].astype(np.float32).tofile(vstd_scaledfile)
+                    cmin = np.nanpercentile(res['scaled'], 1)
+                    cmax = np.nanpercentile(res['scaled'], 99)
+                    plot_lib.make_im_png(res['scaled'], vstd_scaledfile + '.png', cmap_noise_r,
+                                        'STD of velocity, ref-effect scaled (mm/yr)', cmin, cmax, cbar_label='mm/yr')
+                    paramsfile = os.path.join(infodir, f'vstd_scaled_params{suffix}.txt')
+                    with open(paramsfile, 'w') as f:
+                        print(vg.params_str(res['result'], res['model']), file=f)
+                    print("Wrote {} + png + {} (use --vstd_scaled in step 15 to adopt it)".format(
+                        vstd_scaledfile, os.path.basename(paramsfile)), flush=True)
+                except Exception as e:
+                    print("\nWARNING - --vstd_ref_scale failed ({}); continuing without it.".format(e),
+                          file=sys.stderr, flush=True)
+
             bootvel = io_lib.read_img(bootvelfile, length, width)
             title = 'Bootstrapped velocity (mm/yr)'
             cmin = np.nanpercentile(bootvel, 1)

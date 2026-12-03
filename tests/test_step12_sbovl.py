@@ -81,3 +81,40 @@ def test_main_sbovl_avg_abs_is_plain_mm(tmp_path):
     # (If wrapped to +-pi like the rad path, 30 rad would become 30-5*2pi ~ -1.4!)
     assert np.allclose(np.abs(avg), 30.0, rtol=1e-5), f"loop_ph_avg={np.unique(avg)[:5]}"
     assert np.allclose(avg_abs, 30.0, rtol=1e-5), f"loop_ph_avg_abs={np.unique(avg_abs)[:5]}"
+
+
+def test_keep_ifg_list_removes_kept_from_bad(tmp_path):
+    """LiCSBAS2 ab3f6e5 (#182): --keep_ifg_list keeps listed ifgs even if bad.
+
+    A single loop of 3 ifgs with 200 mm closure error (> 50 mm loop_thre)
+    flags all 3 as bad. Keeping one of them must:
+    - exclude it from 12bad_ifg.txt (the other two stay removed),
+    - write 12loop/keep_ifg_man.txt,
+    - leave it usable (main still completes, 12ref written).
+    """
+    geoc, ts, _ = _mk_geoc(tmp_path, loop_offset=200.0)
+    main = importlib.import_module("licsbas.steps._12_loop_closure").main
+    keepfile = str(tmp_path / "keep.txt")
+    with open(keepfile, "w") as f:
+        f.write("20200101_20200117\n")
+    rc = main(["prog", "-d", geoc, "-t", ts, "--sbovl", "--nopngs", "--n_para", "1",
+               "--keep_ifg_list", keepfile])
+    assert rc in (None, 0), "main() should succeed with --keep_ifg_list"
+
+    bad = open(os.path.join(ts, "info", "12bad_ifg.txt")).read().split()
+    assert "20200101_20200117" not in bad
+    assert "20200117_20200202" in bad and "20200101_20200202" in bad
+    kept = open(os.path.join(ts, "12loop", "keep_ifg_man.txt")).read().split()
+    assert "20200101_20200117" in kept
+    assert os.path.exists(os.path.join(ts, "info", "12ref.txt"))
+
+
+def test_rm_and_keep_overlap_is_error(tmp_path):
+    geoc, ts, _ = _mk_geoc(tmp_path, loop_offset=200.0)
+    main = importlib.import_module("licsbas.steps._12_loop_closure").main
+    f_rm = str(tmp_path / "rm.txt"); f_kep = str(tmp_path / "keep.txt")
+    for f in (f_rm, f_kep):
+        open(f, "w").write("20200101_20200117\n")
+    rc = main(["prog", "-d", geoc, "-t", ts, "--sbovl",
+               "--rm_ifg_list", f_rm, "--keep_ifg_list", f_kep])
+    assert rc == 2  # overlapping ifg in both lists -> Usage error
