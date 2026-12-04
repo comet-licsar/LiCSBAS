@@ -1,5 +1,31 @@
 # Changelog — LiCSBAS
 
+### 2026-07-24 (step 13 `--nullify_noloops` bug fix + loud cancellation)
+- **BUG FIX (behavior-affecting):** `--nullify_noloops` in step 13 (
+  `licsbas/steps/_13_sb_inv.py`) was **silently a no-op**: the per-patch
+  noloop nullification was applied with in-place numpy writes inside the
+  multiprocessing workers (`q.Pool.map(nullify_noloops_wrapper, ...)`), whose
+  modifications are not visible to the parent process. The step printed its
+  normal summary while the inversion used the **un-nullified** data
+  (inflating `resid_rms`, `vel`, `cum`). Fix: workers now compute their
+  row-block, return it, and the parent writes it back.
+- **Action for users:** if you ran v3 step 13 with `--nullify_noloops` before
+  this fix, re-run step 13 (and downstream steps 14–16) — `resid_rms` and
+  friends change.
+- `--nullify_noloops` cancellation is no longer silent: the two failure paths
+  (oloop-identification data load error; nullify pool error) now print the
+  exception + a prominent `***` warning that nullification was skipped, and a
+  final summary warning is printed if the step finished with the option
+  requested but cancelled (
+  "`--nullify_noloops was REQUESTED but CANCELLED` — results computed WITHOUT
+  noloop nullification").
+- New regression test
+  `tests/test_step13_nullify_noloops.py`: synthetic 6-ifg network (3 noloop
+  ifgs, spike injected on one); runs step 13 with/without `--nullify_noloops`:
+  asserts a non-zero "values dropped" count, noloop ifgs' residual RMS become
+  NaN, and the `resid_rms` map differs between the two runs. Full suite:
+  121 passed, 2 skipped.
+
 ### 2026-12-19 (post-merge cleanups — phase bias + NISAR/python-batch merge)
 - Merged upstream `towards-v3` (NISAR data-access, python `licsbas/batch.py`,
   `licsbas/steps`+`licsbas/scripts` split, 59 single-named entry points, new
