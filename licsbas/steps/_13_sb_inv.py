@@ -857,6 +857,8 @@ def main(argv=None):
     # Also makesure that there is a structure to load into that has the right data
 
     #%% For each patch
+    nullify_noloops_requested = nullify_noloops
+
     for i_patch, rows in enumerate(patchrow):
         if rows[1] <= processed_rows:
             print('\nAlready Processed {0}/{1}th line ({2}/{3}th patch)...'.format(rows[1], patchrow[-1][-1], i_patch+1, n_patch), flush=True)
@@ -960,8 +962,11 @@ def main(argv=None):
                             hasdatapatch[i] = ~np.isnan(unw_ori)
                             f.close()
                         hasdatapatch = hasdatapatch.reshape((n_ifg, n_pt_all)).transpose()
-                    except:
-                        print("Some error loading unw data, skipping the nullify_noloops routine", flush=True)
+                    except Exception as e:
+                        print('\n*** WARNING: error loading unw data for noloop identification ({}: {})'.format(type(e).__name__, e), flush=True)
+                        print(traceback.format_exc())
+                        print('*** --nullify_noloops is being SKIPPED because of the error above. ***')
+                        print('*** The inversion will run on the UN-NULLIFIED data (vel/cum/resid_rms reflect that). ***', flush=True)
                         nullify_noloops = False
                 else:
                     hasdatapatch = ~np.isnan(unwpatch)
@@ -976,15 +981,22 @@ def main(argv=None):
                     print('  with {} parallel processing...'.format(n_para), flush=True)
 
                     p = q.Pool(n_para)
-                    # ML: simultaneous write to np.array is possible (just careful not to use same rows/cols)
-                    # _result = np.array(
-                    p.map(nullify_noloops_wrapper, range(n_para)) #, dtype=float)
+                    # Workers return their nulled row-blocks (they cannot share in-place
+                    # memory modifications with the parent); the parent writes them back.
+                    n_pt_patch = int(np.ceil(unwpatch.shape[0]/n_para))
+                    nulled_slices = p.map(nullify_noloops_wrapper, range(n_para))
                     p.close()
+                    p.join()
+                    for i, nulled_slice in enumerate(nulled_slices):
+                        if nulled_slice is not None:
+                            unwpatch[i*n_pt_patch:(i+1)*n_pt_patch, :] = nulled_slice
                     afternounw = (~np.isnan(unwpatch)).sum()
 
                 except Exception as e:
-                    print("ERROR nullifying noloops data:")
+                    print("ERROR nullifying noloops data ({}: {})".format(type(e).__name__, e))
                     print(traceback.format_exc())
+                    print('\n*** --nullify_noloops FAILED; aborting the step. ***')
+                    print('*** (continuing without nullification would silently invalidate results.) ***')
                     nullify_noloops = False
                     return 1
                 del hasdatapatch # no need anymore
@@ -1295,6 +1307,13 @@ def main(argv=None):
         print("  Elapsed time for {0}th patch: {1:02}h {2:02}m {3:02}s".format(i_patch+1, hour2, minite2, sec2), flush=True)
 
 
+    if nullify_noloops_requested and not nullify_noloops:
+        print('\n' + '*'*72)
+        print('*** WARNING: --nullify_noloops was REQUESTED but CANCELLED during processing ***')
+        print('*** All results (cum, vel, resid_rms, ...) were computed WITHOUT noloop   ***')
+        print('*** nullification. Inspect the earlier warning for the reason.              ***')
+        print('*'*72 + '\n')
+
     #%% Find stable ref point
     print('\nFind stable reference point...', flush=True)
     ### Compute RMS of time series with reference to all points
@@ -1556,14 +1575,18 @@ def count_gaps_wrapper(i):
 
 #%%
 def nullify_noloops_wrapper(i):
-    # must be run with both unwpatch and hasdatapatch already existing - i.e. works for either from ori or nulled unws
-    print("    Running {:2}/{:2}th patch...".format(i+1, n_para), flush=True)
+    # Runs in a multiprocessing worker (fork): reads inherited state
+    # (unwpatch, hasdatapatch, Aloop, n_para) and RETURNS the nulled row-block so
+    # the parent process can apply it. IMPORTANT: an in-place modification of
+    # unwpatch here would be invisible to the parent (workers do not share memory
+    # modifications), which would make --nullify_noloops a silent no-op.
     n_pt_patch = int(np.ceil(unwpatch.shape[0]/n_para))
     #
     if i*n_pt_patch >= unwpatch.shape[0]:
         # Nothing to do
-        return
+        return None
     #
+    print("    Running {:2}/{:2}th patch...".format(i+1, n_para), flush=True)
     ### n_ifg_noloop
     # n_ifg*(n_pt,n_ifg)->(n_loop,n_pt)
     # Number of ifgs for each loop at each point.
@@ -1575,19 +1598,11 @@ def nullify_noloops_wrapper(i):
                               (hasdatapatch[i*n_pt_patch:(i+1)*n_pt_patch,:])
                 )
     del bool_loop
-    unwpatch_patch = unwpatch[i*n_pt_patch:(i+1)*n_pt_patch,:]
+    unwpatch_patch = unwpatch[i*n_pt_patch:(i+1)*n_pt_patch,:].copy()
     # the line below will nullify pixels for ifgs that do not participate in a loop (ifg_noloop)
     unwpatch_patch[ns_loop4ifg==0] = np.nan
-    unwpatch[i*n_pt_patch:(i+1)*n_pt_patch,:] = unwpatch_patch
-    del unwpatch_patch
-    #ns_ifg_noloop_tmp = (ns_loop4ifg==0).sum(axis=1) #n_pt
-    #del ns_loop4ifg
-    #_unwpatch = unwpatch
-    #ns_nan_ifg = np.isnan(unwpatch[i*n_pt_patch:(i+1)*n_pt_patch, :]).sum(axis=1)
-    #n_pt, nan ifg count
-    #_ns_loop4ifg_patch = ns_ifg_noloop_tmp - ns_nan_ifg
-    #_ns_loop4ifg_patch = _ns_loop4ifg_patch.transpose()
-    #return unwpatch  #already written to unwpatch?
+    # Return the nulled slice; the parent writes it back into unwpatch.
+    return unwpatch_patch
 
 #%%
 def inc_png_wrapper(imx, sbovl=False):

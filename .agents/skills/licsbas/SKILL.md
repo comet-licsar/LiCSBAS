@@ -136,6 +136,21 @@ user approves which LiCSBAS2 commits to incorporate.
   `licsbas/batch.py` (`BatchConfig.p14_vstd_ref_scale`, `p15_vstd_scaled`,
   `p16_auto_spatial_cum`). Tests: `tests/test_vstd_ref_scale.py`.
 
+## Step 13 `--nullify_noloops` (bug fix 2026-07-24)
+- **BUG (fixed):** v3 step 13 nulled noloop ifgs with in-place numpy writes inside
+  multiprocessing workers; those modifications are NOT visible to the parent
+  process, so `--nullify_noloops` was **silently a no-op** (`resid_rms`/`vel`/`cum`
+  computed on un-nullified data, normal-looking summary). Workers now RETURN their
+  nulled row-block and the parent writes it back. **If you ran v3 step 13 with
+  `--nullify_noloops` before this fix: re-run step 13 + downstream 14-16.**
+- Cancellation is now loud: both failure paths print the exception + a `***` warning
+  that nullification was skipped, and a final banner prints
+  "`--nullify_noloops was REQUESTED but CANCELLED` — results computed WITHOUT
+  noloop nullification" if the step ended in that state.
+- Regression test: `tests/test_step13_nullify_noloops.py` (synthetic 6-ifg network,
+  3 noloop ifgs incl. a spiking one; asserts non-zero "values dropped", noloop
+  ifgs' residual RMS → NaN, `resid_rms` differs between the two runs).
+
 ## NISAR data access (optional, experimental)
 - `licsbas-01-get-geotiff-nisar`: ASF bbox search + streamed download of NISAR
   CSL2 **GUNW `.h5`** (LiCSBAS uses GUNW only — **GSLC is not used at all**)
