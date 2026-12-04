@@ -873,10 +873,14 @@ def main(argv=None):
         #
         #TODO I have closed here as I get some nan errors for sbovl rms_cum_wrt_med = nan,  refy1s, refx1s = refy1s[0], refx1s[0] ## Only first index IndexError: index 0 is out of bounds for axis 0 with size 0
         ### Find stable reference
-        if use_ref15:
+        ### Precedence: 15ref.txt (chosen with step 15 --interactive) > min-RMS auto point
+        ref15file_chk = os.path.join(infodir, '15ref.txt')
+        if os.path.exists(ref15file_chk):
             ### user-chosen ref area (15ref.txt): use its center pixel as the stable ref
-            refy1s = int(round((ref13y1 + ref13y2) / 2.0))
-            refx1s = int(round((ref13x1 + ref13x2) / 2.0))
+            r15x1, r15x2, r15y1, r15y2 = read_refarea(ref15file_chk)
+            refy1s = int(round((r15y1 + r15y2) / 2.0))
+            refx1s = int(round((r15x1 + r15x2) / 2.0))
+            print('Using info/15ref.txt (chosen with step 15 --interactive) as the stable ref.', flush=True)
         else:
             min_rms = np.nanmin(rms_cum_wrt_med)
             refy1s, refx1s = np.where(rms_cum_wrt_med==min_rms)

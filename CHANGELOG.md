@@ -17,6 +17,18 @@
 
 ## [unreleased] — branch `towards-v3`
 
+### 2026-12-04 (bugfix: step 16 standard-path crash)
+- **Step 16 (`_16_filt_ts.py`)**: fixed a regression (introduced by the
+  semivariogram/interactive-ref commit `aba7a17`) where the standard (non-sbovl)
+  run crashed in the “Find stable reference point” block with
+  `UnboundLocalError: cannot access local variable 'use_ref15'`. That flag was
+  only set inside the `if sbovl:` branch, so the common non-sbovl path never
+  defined it. The stable-ref selection now resolves `info/15ref.txt` (chosen via
+  step 15 `--interactive`) directly and self-containedly, falling back to the
+  min-RMS pixel — so it works for both the sbovl and standard paths. Verified
+  with a minimal TS dataset (standard run + `15ref.txt` run both succeed) and
+  mypy-clean.
+
 ### 2026-12-21 (semivariogram ref-chain + interactive ref + auto spatial)
 - **`licsbas/variogram_lib.py`** (new): shared semivariogram core (scipy-only,
   no utm/pyproj) with `scale_ref_effect()` (remove the reference effect from a
