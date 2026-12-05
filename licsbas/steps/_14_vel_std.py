@@ -77,6 +77,61 @@ class Usage(Exception):
         self.msg = msg
 
 
+def _ts_pixel_spacing_m(tsadir, length, width):
+    """On-the-ground pixel size (m) of the TS grid.
+
+    Try in order:
+      1. TS info/13parameters.txt keys pixel_spacing_r / pixel_spacing_a
+         (written by v3 step 13);
+      2. the GEOC* directory next to the TS dir (TS_GEOCml1 → GEOCml1), from
+         its EQA.dem_par (geocoded grid) or slc.mli.par (radar grid).
+    Raises a descriptive error if none of these work.
+    """
+    infodir = os.path.join(tsadir, 'info')
+    par13 = os.path.join(infodir, '13parameters.txt')
+    if os.path.exists(par13):
+        try:
+            pr = float(io_lib.get_param_par(par13, 'pixel_spacing_r'))
+            pa = float(io_lib.get_param_par(par13, 'pixel_spacing_a'))
+            if np.isfinite(pr) and np.isfinite(pa) and pr > 0 and pa > 0:
+                return pr, pa
+        except Exception:
+            pass  # key missing / unreadable -> try the GEOC grid below
+    base = os.path.basename(os.path.normpath(tsadir))
+    geocname = base[3:] if base.startswith('TS_') else base
+    geocdir = os.path.join(os.path.dirname(os.path.normpath(tsadir)), geocname)
+    dempar = os.path.join(geocdir, 'EQA.dem_par')
+    if os.path.exists(dempar):
+        try:
+            width_geo = int(io_lib.get_param_par(dempar, 'width'))
+            length_geo = int(io_lib.get_param_par(dempar, 'nlines'))
+            if width_geo == width and length_geo == length:  # geocoded grid
+                dlat = float(io_lib.get_param_par(dempar, 'post_lat'))
+                dlon = float(io_lib.get_param_par(dempar, 'post_lon'))
+                lat1 = float(io_lib.get_param_par(dempar, 'corner_lat'))
+                ra = float(io_lib.get_param_par(dempar, 'ellipsoid_ra'))
+                recip_f = float(io_lib.get_param_par(dempar, 'ellipsoid_reciprocal_flattening'))
+                rb = ra * (1 - 1.0 / recip_f)  # polar radius
+                centerlat = lat1 + dlat * (length / 2)
+                pix_r = 2 * np.pi * ra / 360 * abs(dlon) * np.cos(np.deg2rad(centerlat))
+                pix_a = 2 * np.pi * rb / 360 * abs(dlat)
+                return pix_r, pix_a
+        except Exception:
+            pass  # keys missing -> radar-grid fallback
+        try:
+            mlipar = os.path.join(geocdir, 'slc.mli.par')
+            pix_r_org = float(io_lib.get_param_par(mlipar, 'range_pixel_spacing'))
+            pix_a = float(io_lib.get_param_par(mlipar, 'azimuth_pixel_spacing'))
+            inc_agl = float(io_lib.get_param_par(mlipar, 'incidence_angle'))
+            return pix_r_org / np.sin(np.deg2rad(inc_agl)), pix_a
+        except Exception:
+            pass
+    raise RuntimeError(
+        "could not determine the on-the-ground pixel size for --vstd_ref_scale: "
+        "TS info/13parameters.txt has no usable 'pixel_spacing_r/a' (re-run v3 step 13 "
+        "to regenerate it) and no GEOC*/EQA.dem_par was found next to the TS dir.")
+
+
 #%% Main
 def main(argv=None):
 
@@ -154,6 +209,7 @@ def main(argv=None):
     #%% Directory settings
     tsadir = os.path.abspath(tsadir)
     resultsdir = os.path.join(tsadir,'results')
+    infodir = os.path.join(tsadir,'info')
 
     #%% Read data information
     if not cumfile:
@@ -355,16 +411,17 @@ def main(argv=None):
             if vstd_ref_scale:
                 try:
                     from licsbas import variogram_lib as vg
-                    par13 = os.path.join(infodir, '13parameters.txt')
-                    xres_m = float(io_lib.get_param_par(par13, 'pixel_spacing_r'))
-                    yres_m = float(io_lib.get_param_par(par13, 'pixel_spacing_a'))
+                    xres_m, yres_m = _ts_pixel_spacing_m(tsadir, length, width)
                     ref_px = None
-                    try:  # the TS reference area, if recorded
-                        ref_s = io_lib.get_param_par(par13, 'ref_area').split()[0].replace(':', '/')
-                        x1, x2, y1, y2 = [int(v) for v in ref_s.split('/')]
-                        ref_px = (int(round((y1 + y2) / 2)), int(round((x1 + x2) / 2)))
-                    except Exception:
-                        pass  # auto (median of the lowest 1 %)
+                    par13 = os.path.join(infodir, '13parameters.txt')
+                    if os.path.exists(par13):
+                        try:  # the TS reference area, if recorded
+                            ref_s = io_lib.get_param_par(par13, 'ref_area').split()[0].replace(':', '/')
+                            x1, x2, y1, y2 = [int(v) for v in ref_s.split('/')]
+                            if (x1, x2, y1, y2) != (0, 0, 0, 0):  # 0:0/0:0 = whole scene
+                                ref_px = (int(round((y1 + y2) / 2)), int(round((x1 + x2) / 2)))
+                        except Exception:
+                            pass  # auto (median of the lowest 1 %)
                     res = vg.scale_ref_effect(vstd, xres_m, yres_m, ref_px=ref_px)
                     vstd_scaledfile = os.path.join(resultsdir, f'vstd_scaled{suffix}')
                     res['scaled'].astype(np.float32).tofile(vstd_scaledfile)
