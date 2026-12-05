@@ -450,6 +450,13 @@ def main(argv=None):
     mlipar = os.path.join(ifgdir, 'slc.mli.par')
     width = int(io_lib.get_param_par(mlipar, 'range_samples'))
     length = int(io_lib.get_param_par(mlipar, 'azimuth_lines'))
+
+    ### Reference-area token: '0:0/0:0' means the WHOLE scene (used when step 12
+    ### fell back after its prelim ref area was nulled). Expand it here so that all
+    ### ref-area slicing below is valid.
+    if (refx1, refx2, refy1, refy2) == (0, 0, 0, 0):
+        print('Reference area 0:0/0:0 -> using the WHOLE SCENE ({}x{} grid)'.format(width, length), flush=True)
+        refx1, refx2, refy1, refy2 = 0, width, 0, length
     speed_of_light = 299792458 #m/s
     radar_frequency = float(io_lib.get_param_par(mlipar, 'radar_frequency')) #Hz
     wavelength = speed_of_light/radar_frequency #meter

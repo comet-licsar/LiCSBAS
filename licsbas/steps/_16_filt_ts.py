@@ -167,11 +167,19 @@ class Usage(Exception):
         self.msg = msg
 
 
-def read_refarea(reffile):
-    """Parse a ref-area file ('x1:x2/y1:y2') into [x1, x2, y1, y2] ints."""
+def read_refarea(reffile, width=None, length=None):
+    """Parse a ref-area file ('x1:x2/y1:y2') into [x1, x2, y1, y2] ints.
+
+    The '0:0/0:0' token means the WHOLE scene (step 12 writes it when its prelim
+    ref area was nulled; step 13 then expands it). Expand it here using the
+    provided grid size.
+    """
     with open(reffile, "r") as f:
         area = f.read().split()[0]
-    return [int(v) for v in re.split('[:/]', area)]
+    r = [int(v) for v in re.split('[:/]', area)]
+    if r == [0, 0, 0, 0] and width is not None and length is not None:
+        r = [0, width, 0, length]
+    return r
 
 
 #%% Main
@@ -462,14 +470,14 @@ def main(argv=None):
             ref15file = os.path.join(infodir, '15ref.txt')
             use_ref15 = os.path.exists(ref15file)
             if use_ref15:
-                ref13x1, ref13x2, ref13y1, ref13y2 = read_refarea(ref15file)
+                ref13x1, ref13x2, ref13y1, ref13y2 = read_refarea(ref15file, width, length)
                 print('Using info/15ref.txt (chosen with step 15 --interactive) as the TS reference area: '
                       '{}:{}/{}:{}'.format(ref13x1, ref13x2, ref13y1, ref13y2), flush=True)
             else:
-                ref13x1, ref13x2, ref13y1, ref13y2 = read_refarea(os.path.join(infodir, '13ref.txt'))
+                ref13x1, ref13x2, ref13y1, ref13y2 = read_refarea(os.path.join(infodir, '13ref.txt'), width, length)
             ref12file = os.path.join(infodir, '12ref.txt')
             if os.path.exists(ref12file):
-                ref12x1, ref12x2, ref12y1, ref12y2 = read_refarea(ref12file)
+                ref12x1, ref12x2, ref12y1, ref12y2 = read_refarea(ref12file, width, length)
             else:
                 ref12x1, ref12x2, ref12y1, ref12y2 = (None, None, None, None)
 

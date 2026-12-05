@@ -77,10 +77,17 @@ def init_args(argv=None):
         args = parser.parse_args()
 
 
-def parse_refarea(s):
-    """'x1:x2/y1:y2' -> (y1, y2, x1, x2) ints; ref_px = center."""
+def parse_refarea(s, h=None, w=None):
+    """'x1:x2/y1:y2' -> ref_px (row, col) = box center.
+
+    The '0:0/0:0' token means the WHOLE scene: with the image shape (h, w)
+    given, its center is used (row h/2, col w/2); without a shape only
+    (0, 0) is returned (caller can fall back to 'auto').
+    """
     import re
     x1, x2, y1, y2 = [int(v) for v in re.split('[:/]', s.split()[0])]
+    if (x1, x2, y1, y2) == (0, 0, 0, 0) and h is not None and w is not None:
+        return h // 2, w // 2
     return int(round((y1 + y2) / 2)), int(round((x1 + x2) / 2))
 
 
@@ -287,14 +294,15 @@ def main(argv=None):
 
         ref_px = None
         if args.ref:
-            ref_px = parse_refarea(args.ref)
+            ref_px = parse_refarea(args.ref, h=length, w=width)
         else:
             try:
                 ref_s = io_lib.get_param_par(par13, 'ref_area')
                 r = [int(v) for v in ref_s.split()[0].replace(':', '/').split('/')]
-                # 13parameters' ref_area is x1:x2/y1:y2
+                # 13parameters' ref_area is x1:x2/y1:y2 ('0:0/0:0' = whole scene -> auto)
                 x1, x2, y1, y2 = r
-                ref_px = (int(round((y1 + y2) / 2)), int(round((x1 + x2) / 2)))
+                if (x1, x2, y1, y2) != (0, 0, 0, 0):
+                    ref_px = (int(round((y1 + y2) / 2)), int(round((x1 + x2) / 2)))
             except Exception:
                 ref_px = None  # auto (median of lowest 1 %)
 
@@ -332,7 +340,7 @@ def main(argv=None):
                 print('WARNING: pixel size not given (--xres_m/--yres_m); assuming 30 m', file=sys.stderr)
             ifgdata = np.fromfile(infile, dtype=np.float32).reshape((length, width))
             basename = os.path.splitext(os.path.basename(infile))[0]
-        ref_px = parse_refarea(args.ref) if args.ref else None
+        ref_px = parse_refarea(args.ref, h=length, w=width) if args.ref else None
 
     res = None
     fitted = False

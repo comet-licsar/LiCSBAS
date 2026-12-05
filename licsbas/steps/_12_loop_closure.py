@@ -530,6 +530,11 @@ def main(argv=None):
         with open(reffile120, "r") as f:
             refarea = f.read().split()[0]  #str, x1/x2/y1/y2
         refx1, refx2, refy1, refy2 = [int(s) for s in re.split('[:/]', refarea)]
+        if (refx1, refx2, refy1, refy2) == (0, 0, 0, 0):
+            # '0:0/0:0' token = whole scene (e.g. set by step 12 when the prelim ref area
+            # got nulled) -> expand so slicing below is not an empty [0:0] region
+            print('Reference area 0:0/0:0 -> using the WHOLE SCENE ({}x{} grid)'.format(width, length), flush=True)
+            refx1, refx2, refy1, refy2 = 0, width, 0, length
     else:
         # ML 20220330 - adding here distance from centre of scene - or from given ref coordinates
         # ML 2024.. - but this was further developed in LiCSBAS120, so not using it
@@ -782,6 +787,28 @@ def main(argv=None):
                     mask[refy1:refy2, refx1:refx2] = True
                 n_nullify = n_nullify + np.multiply(np.logical_not(np.array(mask)), 1)
                 nullify_unw(ifgd, mask)
+
+        ### If nullification nullled out the (preliminary) reference area for any used
+        ### ifg (typical with --nullify_fix_ref when the ref point is in a minor
+        ### connected component - the loop alignment to the major component then makes
+        ### the minor one look like pure loop error), downstream steps would react with
+        ### 'All nan in ref area' and drop those ifgs. Fallback: point 12ref.txt at the
+        ### whole scene so step 13 can find its own stable point over the full area.
+        if not (refx1 == 0 and refx2 == width and refy1 == 0 and refy2 == length):
+            nulled_ref_ifgs = []
+            for ifgd in ifgdates:
+                unwfile_r = os.path.join(ifgdir, ifgd, ifgd + PHASE_SUFFIX)
+                unw_r = io_lib.read_img(unwfile_r, length, width)
+                unw_r[unw_r == 0] = np.nan
+                if np.all(np.isnan(unw_r[refy1:refy2, refx1:refx2])):
+                    nulled_ref_ifgs.append(ifgd)
+            if nulled_ref_ifgs:
+                print('\n*** WARNING: the preliminary reference area is fully NULLIFIED in {} ifg(s)'.format(len(nulled_ref_ifgs)), flush=True)
+                print('*** (e.g. the ref point was in a minor connected component with --nullify_fix_ref). ***', flush=True)
+                print('*** Setting 12ref.txt to the whole-scene token 0:0/0:0 '
+                      '(step 13 will search for a stable point over the whole scene). ***', flush=True)
+                with open(os.path.join(infodir, '12ref.txt'), 'w') as f:
+                    print('0:0/0:0', file=f)
         # recalculating ns_loop_err to be after nullification (long but... ok for now)
         #print('debug 2024/01: keeping n_loop_err from before nullification')
         #ns_loop_err, da = loop_closure_4th([0, len(Aloop)], da)
