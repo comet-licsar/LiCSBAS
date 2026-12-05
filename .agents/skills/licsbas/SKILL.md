@@ -151,6 +151,27 @@ user approves which LiCSBAS2 commits to incorporate.
   3 noloop ifgs incl. a spiking one; asserts non-zero "values dropped", noloop
   ifgs' residual RMS → NaN, `resid_rms` differs between the two runs).
 
+## Whole-scene ref token `0:0/0:0` + step 12 ref-nulled fallback (2026-07-24)
+- **Step 12 `--nullify_fix_ref` edge case:** it aligns loop phase to the MAJOR
+  connected component. If the prelim ref point is in a minor component its area can
+  end up fully nulled → step 13 would then drop those ifgs with 'All nan in ref area'.
+  **Fix:** after the nullification section, step 12 checks whether the prelim ref area
+  is fully NULLIFIED in any used ifg; if so it prints a prominent `*** WARNING ... ***`
+  and **rewrites `info/12ref.txt` to the whole-scene token `0:0/0:0`** (step 13 then
+  searches for its own stable point over the whole scene). Skipped if 12ref is already
+  that token (idempotent on re-run). `--nullify_aggressive` already protects the ref
+  area (never nullified); the new fallback is complementary and independent.
+- **`0:0/0:0` = "the whole scene"** is now accepted by every ref-area reader:
+  step 12 (120ref), step 13 (prelim ref — previously an empty `[0:0]` slice → 'All nan
+  in ref area' + crash), step 16 `read_refarea` (15ref/13ref/12ref precedence), and the
+  standalone vstd-scaling script `parse_refarea` (→ scene centre when a shape is known).
+- **Docs (Task 3):** `steps/_12_loop_closure.py` and `steps/_13_sb_inv.py` `-h` now carry
+  an expanded "Nullification" / "Noloop ifg nullification" / "Reference area" parameter
+  block (defaults, unit semantics, `-l` vs `--nullify_threshold`, ori-backup interplay,
+  cancellation banner wording, ref-area precedence + `0:0/0:0` token).
+- Test: `tests/test_refarea_whole_scene.py` (step16 reader expansion, script centre, real
+  step-13 run with a `0:0/0:0` ref file → 'using the WHOLE SCENE', no 'All nan in ref area').
+
 ## NISAR data access (optional, experimental)
 - `licsbas-01-get-geotiff-nisar`: ASF bbox search + streamed download of NISAR
   CSL2 **GUNW `.h5`** (LiCSBAS uses GUNW only — **GSLC is not used at all**)

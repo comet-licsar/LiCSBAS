@@ -66,31 +66,72 @@ LiCSBAS13_sb_inv.py -d ifgdir [-t tsadir] [--inv_alg LS|WLS] [--mem_size float] 
    LS :       NSBAS Least Square with no weight
    WLS:       NSBAS Weighted Least Square
               Weight (variance) is calculated by (1-coh**2)/(2*coh**2)
- --mem_size   Max memory size for each patch in MB. (Default: 8000)
- --gamma      Gamma value for NSBAS inversion (Default: 0.0001)
+              (uses the per-ifg coherence file <ifgd>.cc)
+ --mem_size   Max memory size for each patch in MB. (Default: 8000; the step
+              splits the image row-wise into as many patches as needed)
+ --gamma      Gamma value for NSBAS inversion (regularisation for the
+              unconstrained solution; Default: 0.0001)
  --n_para     Number of parallel processing (Default: # of usable CPU)
- --sbovl      Inversion of (s)bovl mm and cc values. Note, no referencing is done for (s)bovl data.
  --n_unw_r_thre
-     Threshold of n_unw (number of used unwrap data)
-     (Note this value is ratio to the number of images (epochs); i.e., 1.5*n_im)
-     Larger number (e.g. 2.5) makes processing faster but result sparser.
+     Threshold of n_unw (number of used unwrap data). This value is a RATIO
+     to the number of images (epochs): the per-pixel minimum number of valid
+     ifgs required is int(ratio * n_im). Larger number (e.g. 2.5) makes
+     processing faster but result sparser.
      (Default: 1 and 0.5 for C- and L-band, respectively)
  --keep_incfile
      Not remove inc and resid files (Default: remove them)
  --gpu        Use GPU (Need cupy module)
- --singular   Use more economic computation  (unconstrained SBAS with filling gaps in second step; faster and less demanding solution but should be further improved)
+ --singular   Use more economic computation (unconstrained SBAS with filling
+              gaps in second step; faster and less demanding solution but
+              should be further improved)
  --only_sb    Perform only SB processing (skipping points with NaNs)
- --nopngs     Avoid generating some (unnecessary) PNG previews of increment residuals etc.
- --no_storepatches Don't store completed patch data [default: store patches in case of job timeout]
+ --nopngs     Avoid generating some (unnecessary) PNG previews of increment
+              residuals etc. (recommended on headless machines)
+ --no_storepatches Don't store completed patch data [default: store patches in
+              case of job timeout]
  --load_patches Load previously completed patches first [default: No, restart inversion]
- --input_units Units of the input data. Possible values: ['rad', 'mm', 'm']. Default: rad
- --offsets eqoffsets.txt  Estimate offsets read from external txt file - must have lines in the form of either yyyymmdd or yyyy-mm-dd
- --nullify_noloops   Nullifies data from ifgs not included in any loop, both ifg and pixel based noloop_ifgs. Uses data before nullification (optional step 12)
- --nullify_noloops_use_data_after_nullification  This would nullify noloop_ifgs after the nullification (usually not recommended)
- --sbovl running the inversion on sbovl data (input is in mm)
- --sbovl_abs recalculate the absolute velocity of sbovl, referecing steps are skipped!
- --ignore_nullification  Use of unwrapped data before the unwrapping error nullification (step 12) if performed.
- --estimate_ts_errors  This will estimate cumulated time series errors from increment residuals. For NSBAS only (for now). WLS would also use weights to form covariance matrix
+ --input_units Units of the input data. Possible values: ['rad', 'mm', 'm'].
+              Default: rad
+ --offsets eqoffsets.txt  Estimate offsets read from external txt file - must
+              have lines in the form of either yyyymmdd or yyyy-mm-dd
+ ---- Noloop ifg nullification (per-patch, in memory, BEFORE inversion) ----
+ --nullify_noloops
+     For each pixel, an ifg that belongs to NO complete closed loop (all 3 of
+     its ifgs having data at that pixel) is nulled (set to nan) for the
+     inversion. Ifgs without a loop (12no_loop_ifg.txt, optional step 12)
+     are skipped outright. The noloop test is evaluated on the data BEFORE
+     step-12 nullification by default (see
+     --nullify_noloops_use_data_after_nullification). The per-ifg residual
+     (and resid_rms) are computed AFTER this nullification: nulled ifgs show
+     RMS = nan in info/13resid.txt. A non-zero 'N/M values dropped after
+     noloop_ifg masking' line per patch confirms it was applied. If the
+     routine cannot run (e.g. data-loading error), a prominent WARNING is
+     printed and the step finishes with a final banner:
+     '--nullify_noloops was REQUESTED but CANCELLED ... results computed
+     WITHOUT noloop nullification'.
+ --nullify_noloops_use_data_after_nullification
+     By default the 'has data' test for the noloop check is done on the
+     original (<ifgd>.unw.ori) data, i.e. BEFORE step 12 nullification
+     (recommended). This flag switches it to the (post step-12-nullification)
+     unw files - usually NOT recommended, because it can hide noloop ifgs.
+ --ignore_nullification
+     Use the unwrapped data BEFORE the step-12 nullification (i.e. the
+     '<ifgd>.unw.ori' files) as the inversion input, if step 12 performed
+     nullification. Off by default (the nulled data is used).
+ --sbovl      running the inversion on sbovl data (input is in mm)
+ --sbovl_abs  recalculate the absolute velocity of sbovl, referencing steps are skipped!
+ --estimate_ts_errors
+     Estimate cumulated time series errors from increment residuals
+     (adds tsstd to cum.h5). For NSBAS only (for now); WLS would also use
+     weights to form the covariance matrix.
+ ---- Reference area ----
+ Read in priority order info/120ref.txt > info/12ref.txt > info/ref.txt,
+ format x1:x2/y1:y2 (half-open pixel box, X=column / Y=row). The token
+ '0:0/0:0' means the WHOLE SCENE (set by step 12 when its prelim ref area
+ was nulled) and expands automatically. An ifg whose ref area is all-nan is
+ removed from processing ('All nan in ref area in ...'); the stable ref point
+ (info/13ref.txt) is then searched within the ref area (whole scene if the
+ token was used).
 """
 '''
 skipping here as will do it as post-processing:

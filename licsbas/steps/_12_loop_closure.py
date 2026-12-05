@@ -77,26 +77,61 @@ LiCSBAS12_loop_closure.py -d ifgdir [-t tsadir] [-l loop_thre] [--multi_prime]
  -d  Path to the GEOCml* dir containing stack of unw data
      (or, with --sbovl: stack of sbovl data, yyyymmdd_yyyymmdd.sbovldiff.adf.mm).
  -t  Path to the output TS_GEOCml* dir. (Default: TS_GEOCml*)
- -l  Threshold of RMS of loop phase; unit = unit of the input ([mm or rad];
-     Default: 1.5 rad, or 50 mm with --sbovl)
+ -l  RMS of loop phase threshold used for the bad-loop/bad-ifg labelling in
+     loop_info.txt (unit = unit of the input [mm or rad]; Default: 1.5 rad,
+     or 50 mm with --sbovl). Note this is NOT the nullification threshold -
+     that one is --nullify_threshold.
  --multi_prime  Multi Prime mode (take into account bias in loop)
- --rm_ifg_list  Manually remove ifgs listed in a file
+ --rm_ifg_list  Manually remove ifgs listed in a file (one yyyymmdd_yyyymmdd per
+                line). These are marked with '+' in loop_info.txt and moved to
+                the bad-loop png dirs.
  --keep_ifg_list  Manually keep ifgs listed in a file even if identified as bad
                   by loop closure (e.g., 2 good ifgs in a single loop with a bad ifg).
                   Ifgs with no data at the ref point are still removed.
  --n_para  Number of parallel processing (Default: # of usable CPU)
- --nullify Nullify values causing loop residuals above the nullify threshold, per-pixel
- --ref_approx  Approximate geographic coordinates for reference area (lon/lat)
- --nopngs Do not generate png previews of loop closures (often takes long)
- --nullify_skip_backup  Do not save original ifgs (before nullification) - by default: save them. Note, skipping this backup would affect no-loop-ifg number (step 13)
- --nullify_threshold Threshold to detect loop closure errors; unit = unit of the input ([mm or rad])
-     (Default: pi rad, or 100 mm with --sbovl)
- --nullify_fix_ref Additional nullification control flag - preferring major connected components (solves unreliable reference point)
- --nullify_aggressive Nullify unless ALL loops are GOOD (default: only nullify if all loops are bad); the ref area is never nullified # PEB
+ --ref_approx  Approximate geographic coordinates for the reference area
+                ('lon/lat'), used only when selecting the prelim ref point
+                (if 120ref is not available).
+ --nopngs  Do not generate png previews of loop closures (often takes long).
+ ---- Nullification (these act only when --nullify is given) ----
+ --nullify  Nullify (set to 0/nan) individual unw pixels whose phase is bad in
+            every closed loop they belong to. For each loop, pixels with |loop
+            error| above --nullify_threshold are flagged; an ifg-pixel is kept
+            if at least one of its loops is good (with --nullify_aggressive:
+            kept only if ALL its loops are good). Original (pre-nullification)
+            ifgs are saved as '<ifgd>.unw.ori' unless --nullify_skip_backup.
+            Step 13 then inverts the NULLED data (or the ori data with
+            --ignore_nullification), and its noloop check uses the
+            pre-nullification data by default (step 13 --nullify_noloops).
+ --nullify_threshold  Threshold to detect loop closure errors; unit = unit of
+            the input ([mm or rad]) (Default: pi rad, or 100 mm with --sbovl).
+            Distinct from -l (loop_info RMS labelling).
+ --nullify_fix_ref  Additional nullification control flag - for each loop the
+            2pi phase-ambiguity is chosen so the loop phase lies near zero,
+            i.e. the alignment prefers the MAJOR connected (phase-continuous)
+            component. Solves unreliable-reference-point problems when the
+            prelim ref point is in a minor component.
+            NOTE: if the prelim ref area then ends up fully nullified (the
+            typical symptom of exactly this situation), step 12 prints a
+            prominent WARNING and rewrites info/12ref.txt to the whole-scene
+            token '0:0/0:0'; step 13 then searches for its own stable ref
+            point over the whole scene.
+ --nullify_aggressive  Stronger nullification: nullify unless ALL loops of the
+            ifg-pixel are good (default: nullify only if ALL loops are bad).
+            The reference area is NEVER nullified in this mode (assumed valid).
+ --nullify_skip_backup  Do not save the original ifgs (before nullification) -
+            by default: save them as '<ifgd>.unw.ori'. Note, skipping this
+            backup would affect the no-loop-ifg number in step 13.
  --sbovl  Input is an SBOVL stack (unit mm instead of rad). Thresholds are then in mm,
      no 2pi/median debias and no ref-area compensation are applied, and loop_ph_avg /
      loop_ph_avg_abs are the plain (average) absolute loop closure error in mm (not
      wrapped phase).
+ ---- Reference area ----
+ The prelim reference area is read from info/120ref.txt (step 120) if present,
+ otherwise selected automatically (best coherence, distance from scene centre
+ or --ref_approx) and written to info/12ref.txt. Format: x1:x2/y1:y2 (pixel
+ box, half-open). The token '0:0/0:0' means the WHOLE SCENE and is accepted by
+ all steps (12-16) that read a ref area.
 """
 # %% Change log
 '''
