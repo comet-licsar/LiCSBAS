@@ -117,6 +117,19 @@ user approves which LiCSBAS2 commits to incorporate.
 - Step 14 `--vstd_ref_scale` → `results/vstd_scaled{,_abs}` + params
   (batch: `p14_vstd_ref_scale` / `p14_vstd_ref_scale="y"`).
 - Step 15 `--vstd_scaled` → uses `results/vstd_scaled` if present
+- Step 16 `--auto_spatial` (2026-07-24): estimate `-s` from **vstd** (reference-effect
+  already removed when `results/vstd_scaled` exists, else `results/vstd`):
+  semivariogram range R → σ = R/3, clipped 0.3-5 km. Precedence: `-s` explicit >
+  `--auto_spatial` > `--auto_spatial_cum` (kept, NOT deprecated). Validated on the
+  W_LEEDS real-campaign TS: vstd range **19.1 km** vs cum-5 median **16.9 km** (12% diff),
+  both → σ = 5.00 km ⇒ the two agree; the vstd path is deterministic (single 2-D map,
+  no random epoch sampling) and is now the preferred default.
+- Step 14 `--vstd_ref_scale` fixed 2026-07-24: `NameError(infodir)` was silently
+  swallowed by the block's `except` (the original bug). `infodir` is now defined;
+  pixel size is resolved from `13parameters.txt` with a robust fallback
+  (`_ts_pixel_spacing_m`: adjacent GEOC*/EQA.dem_par); `0:0/0:0` ref = auto
+  ref-pixel (median of lowest 1 %), consistent with the whole-scene token.
+  Regression test: `tests/test_vstd_ref_scale.py`.
   (`swap_to_vstd_scaled`); batch `p15_vstd_scaled`.
 - **Interactive ref pick (step 15 `--interactive`)**: left-drag a box on the
   vel / vel.mskd panel → live black ref box + ref-area text; on **Apply** the

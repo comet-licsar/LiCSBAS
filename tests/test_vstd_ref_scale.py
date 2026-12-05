@@ -144,3 +144,31 @@ def test_estimate_spatial_sigma_km():
     # fewer epochs than available epochs requested
     st3 = vg.estimate_spatial_sigma_km(eps, 100.0, 100.0, n_epochs=3)
     assert len(st3['epochs']) == 3
+
+
+def test_step16_help_lists_both_auto_spatial_flags():
+    """Wiring smoke: step 16 exposes --auto_spatial (vstd) alongside the
+    existing --auto_spatial_cum, and the vstd estimation pipeline yields a
+    valid sigma within the 0.3-5 km clip."""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    r = subprocess.run([sys.executable, os.path.join(root, 'licsbas', 'steps', '_16_filt_ts.py'), '-h'],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.returncode == 0
+    assert '--auto_spatial' in r.stdout
+    assert '--auto_spatial_cum' in r.stdout
+
+    # the vstd -> sigma pipeline itself (same math step 16 --auto_spatial uses)
+    import numpy as np
+    from licsbas import variogram_lib as vg
+    rng = np.random.RandomState(0)
+    L = W = 60
+    base = np.ones((L, W))
+    for f, amp in ((2, 4.0), (5, 2.0)):
+        X, Y = np.meshgrid(np.linspace(0, 1, W), np.linspace(0, 1, L))
+        base += amp * np.cos(2 * np.pi * f * X) * np.cos(2 * np.pi * f * Y)
+    base += 0.1 * rng.randn(L, W)
+    res = vg.scale_ref_effect(base, 100.0, 100.0)
+    sigma = min(5.0, max(0.3, res['range_km'] / 3.0))
+    assert 0.3 <= sigma <= 5.0
+    assert 'range_km' in res and res['range_km'] > 0

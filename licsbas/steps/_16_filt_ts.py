@@ -40,7 +40,7 @@ Outputs in TS_GEOCml*/ :
 =====
 Usage
 =====
-LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg] [--auto_spatial_cum NUM]
+LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg] [--auto_spatial] [--auto_spatial_cum NUM]
  [--hgt_linear] [--hgt_min int] [--hgt_max int] [--demerr] [--nomask] [--n_para int]
  [--range x1:x2/y1:y2 | --range_geo lon1/lon2/lat1/lat2]
  [--ex_range x1:x2/y1:y2 | --ex_range_geo lon1/lon2/lat1/lat2]
@@ -48,6 +48,16 @@ LiCSBAS16_filt_ts.py -t tsadir [-s filtwidth_km] [-y filtwidth_yr] [-r deg] [--a
 
  -t  Path to the TS_GEOCml* dir.
  -s  Width of spatial filter in km (Default: 2 km)
+ --auto_spatial
+     Estimate the spatial filter width from the VSTD layer (STD of velocity,
+     results/vstd - or results/vstd_scaled when step 14 / the standalone
+     script removed the reference effect), which already carries the semivariogram
+     scale of the velocity-uncertainty correlation: fit a semivariogram to the
+     2-D map (licsbas/variogram_lib.py) and use sigma = R/3 (clipped to 0.3-5 km)
+     as -s. A single 2-D map (no random epoch sampling) - on the Leeds C-band
+     test TS it gave the SAME sigma (5.00 km) as --auto_spatial_cum 5
+     (range 19.1 vs 16.9 km). Ignores --auto_spatial_cum; itself ignored if -s
+     is given explicitly. Requires step 14 (vstd) to have been run.
  --auto_spatial_cum NUM
      Sample NUM random epochs of the cumulative displacement (the cum layer,
      where the atmosphere still plays a role - unlike in velocity, where it is
@@ -203,6 +213,7 @@ def main(argv=None):
     #%% Set default
     tsadir = []
     filtwidth_km = 2
+    auto_spatial = 0
     auto_spatial_cum = 0
     _s_explicit = False
     filtwidth_yr = []
@@ -251,7 +262,7 @@ def main(argv=None):
             opts, args = getopt.getopt(argv[1:], "ht:s:y:r:",
                            ["help", "demerr", "hgt_linear", "hgt_min=", "hgt_max=",
                             "nomask", "interpolate_nans", "nofilter", "n_para=", "range=", "range_geo=",
-                            "ex_range=", "ex_range_geo=", "gpu", "from_model=", "nopngs", "sbovl", "sbovl_abs", "naming", "auto_spatial_cum="])
+                            "ex_range=", "ex_range_geo=", "gpu", "from_model=", "nopngs", "sbovl", "sbovl_abs", "naming", "auto_spatial", "auto_spatial_cum="])
         except getopt.error as msg:
             raise Usage(msg)
         for o, a in opts:
@@ -269,6 +280,8 @@ def main(argv=None):
                 deg_ramp = a
             elif o == '--demerr':
                 demerrflag = True
+            elif o == '--auto_spatial':
+                auto_spatial = 1
             elif o == '--auto_spatial_cum':
                 auto_spatial_cum = int(a)
                 if auto_spatial_cum < 1:
@@ -353,28 +366,56 @@ def main(argv=None):
 
     pixsp_r = float(io_lib.get_param_par(inparmfile, 'pixel_spacing_r'))
     pixsp_a = float(io_lib.get_param_par(inparmfile, 'pixel_spacing_a'))
-    ### Optional: estimate the spatial filter width from a semivariogram of the CUM layer
-    if auto_spatial_cum and not _s_explicit:
-        try:
-            from licsbas import variogram_lib as vg
-            with h5.File(cumfile, 'r') as f5:
-                key = 'cum_abs' if 'cum_abs' in f5 else 'cum'
-                n_im = int(f5[key].shape[0])
-                dates = [(v.decode() if isinstance(v, bytes) else str(v)) for v in f5['imdates'][()]] if 'imdates' in f5 else None
-                k = min(auto_spatial_cum, n_im)
-                idx = np.sort(np.random.RandomState(0).choice(n_im, k, replace=False))
-                epochs = [np.asarray(f5[key][i, :, :]) for i in idx]
-            stat = vg.estimate_spatial_sigma_km(epochs, pixsp_r, pixsp_a, n_epochs=k)
-            filtwidth_km = stat['sigma_km']
-            per = ', '.join('{}: {:g} km'.format(dates[i] if dates else 'epoch {}'.format(i), r)
-                            for i, r in zip(stat['epochs'], stat['ranges_km']))
-            print('\n--auto_spatial_cum: per-epoch semivariogram ranges -> {}'.format(per), flush=True)
-            print('Median range {} km -> sigma = R/{} = {} km (clipped {}-{} km) => using -s {} km'.format(
-                stat['median_range_km'], int(stat['divisor']), stat['sigma_km'],
-                stat['lo_km'], stat['hi_km'], filtwidth_km), flush=True)
-        except Exception as e:
-            print('WARNING - --auto_spatial_cum failed ({}); using -s {} km'.format(e, filtwidth_km),
-                  file=sys.stderr, flush=True)
+    ### Optional: estimate the spatial filter width from a semivariogram.
+    ### Precedence: --auto_spatial (VSTD) > --auto_spatial_cum (CUM); both are
+    ### ignored when -s was given explicitly.
+    if (auto_spatial or auto_spatial_cum) and not _s_explicit:
+        from licsbas import variogram_lib as vg
+        if auto_spatial:
+            try:
+                vstd_src = None
+                for cand in ('vstd_scaled', 'vstd_scaled.sbovldiff.adf.mm',
+                             'vstd', 'vstd.sbovldiff.adf.mm'):
+                    f_ = os.path.join(resultsdir, cand)
+                    if os.path.exists(f_):
+                        vstd_src = f_
+                        break
+                if vstd_src is None:
+                    raise RuntimeError('no results/vstd found (run step 14 first)')
+                width  = int(io_lib.get_param_par(inparmfile, 'range_samples'))
+                length = int(io_lib.get_param_par(inparmfile, 'azimuth_lines'))
+                vstd_in = io_lib.read_img(vstd_src, length, width).astype(np.float64)
+                vstd_in[vstd_in == 0] = np.nan
+                res = vg.scale_ref_effect(vstd_in, pixsp_r, pixsp_a)
+                R = float(res['range_km'])
+                filtwidth_km = round(min(5.0, max(0.3, R / 3.0)), 2)
+                print('\n--auto_spatial (VSTD, from {}): semivariogram range {:g} km -> '
+                      'sigma = R/3 = {} km (clipped 0.3-5 km) => using -s {} km'.format(
+                          os.path.basename(vstd_src), R, filtwidth_km, filtwidth_km), flush=True)
+            except Exception as e:
+                print('WARNING - --auto_spatial (VSTD) failed ({}); falling back'.format(e),
+                      file=sys.stderr, flush=True)
+                auto_spatial = 0
+        if not auto_spatial and auto_spatial_cum:
+            try:
+                with h5.File(cumfile, 'r') as f5:
+                    key = 'cum_abs' if 'cum_abs' in f5 else 'cum'
+                    n_im = int(f5[key].shape[0])
+                    dates = [(v.decode() if isinstance(v, bytes) else str(v)) for v in f5['imdates'][()]] if 'imdates' in f5 else None
+                    k = min(auto_spatial_cum, n_im)
+                    idx = np.sort(np.random.RandomState(0).choice(n_im, k, replace=False))
+                    epochs = [np.asarray(f5[key][i, :, :]) for i in idx]
+                stat = vg.estimate_spatial_sigma_km(epochs, pixsp_r, pixsp_a, n_epochs=k)
+                filtwidth_km = stat['sigma_km']
+                per = ', '.join('{}: {:g} km'.format(dates[i] if dates else 'epoch {}'.format(i), r)
+                                for i, r in zip(stat['epochs'], stat['ranges_km']))
+                print('\n--auto_spatial_cum: per-epoch semivariogram ranges -> {}'.format(per), flush=True)
+                print('Median range {} km -> sigma = R/{} = {} km (clipped {}-{} km) => using -s {} km'.format(
+                    stat['median_range_km'], int(stat['divisor']), stat['sigma_km'],
+                    stat['lo_km'], stat['hi_km'], filtwidth_km), flush=True)
+            except Exception as e:
+                print('WARNING - --auto_spatial_cum failed ({}); using -s {} km'.format(e, filtwidth_km),
+                      file=sys.stderr, flush=True)
     x_stddev = filtwidth_km*1000/pixsp_r
     y_stddev = filtwidth_km*1000/pixsp_a
 
