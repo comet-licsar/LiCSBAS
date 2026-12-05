@@ -7,6 +7,32 @@ repo/ignore files, CI + 29 smoke tests, PEP 639 license, optional extras
 openquake/GDAL-source dep chain), lazy SNAPHU check, two tutorial
 notebooks, README/CHANGELOG updates, `.agents/skills/licsbas/SKILL.md`.
 
+## Session 2026-07-24 (7 requested tasks — all done & pushed)
+- [x] Task 1+2 — **step 12/13 `--nullify*` docs**: expanded `-h` parameter blocks in
+      `licsbas/steps/_12_loop_closure.py` + `_13_sb_inv.py` (all nullify/noloop/ref
+      flags; `-l` vs `--nullify_threshold`; ori-backup interplay; loud-cancellation
+      wording; ref-area precedence + `0:0/0:0`).
+- [x] Task 3 — **`0:0/0:0` whole-scene token** accepted everywhere (step 12 `120ref`,
+      step 13 prelim ref, step 16 `read_refarea`, standalone `parse_refarea`).
+- [x] Task 4 — **step 12 `--nullify_fix_ref` edge case**: if the prelim ref area is
+      fully nulled, print a `*** WARNING ***` and rewrite `12ref.txt` to `0:0/0:0`.
+      *Pending manual check:* end-to-end step 12 run with `--nullify --nullify_fix_ref`
+      on a real stack to confirm the fallback fires and step 13 then finds its own
+      stable point over the whole scene.
+- [x] Task 5 — **step 14 `--vstd_ref_scale`** `NameError(infodir)` fix (latent, was
+      silently swallowed) + pixel-size resolution + `0:0/0:0`=auto ref. Verified on
+      W_LEEDS `TS_GEOCml1`. Test `tests/test_vstd_ref_scale.py`.
+- [x] Task 6 — **step 16 `--auto_spatial`** (vstd-based) added beside `--auto_spatial_cum`
+      (kept, not deprecated). W_LEEDS: vstd 19.1 km vs cum-5 16.9 km → both σ=5.0 km.
+- [x] Task 7 — **SKILL.md**: whole-scene token, step 12 fallback, step 14 fix,
+      `--auto_spatial`, and the W_LEEDS test-data location all documented.
+- Full suite: **125 passed, 2 skipped**.
+- Open decisions (awaiting user):
+  - Deprecate `--auto_spatial_cum` in favour of `--auto_spatial`? (both agree on the
+    W_LEEDS scene; vstd path is deterministic — user said deprecate later if vstd is
+    better.)
+  - LiCSBAS2 round-1 backports still pending (see section below).
+
 ## Semivariogram ref-chain + interactive ref + auto spatial — done 2026-12-21
 - [x] `licsbas/variogram_lib.py` core (`scale_ref_effect`, `estimate_range_km`)
 - [x] `_remove_reference_effect_from_vstd.py` v1.4 — TS-native `-t` mode, `--ref`, `--no-plot`

@@ -1,5 +1,38 @@
 # Changelog — LiCSBAS
 
+### 2026-07-24 (ref-area robustness, docs, step 16 `--auto_spatial`)
+- **Step 14 `--vstd_ref_scale` fixed** (`licsbas/steps/_14_vel_std.py`): the
+  block crashed with `NameError: name 'infodir' is not defined` (a latent
+  pre-existing bug — `infodir` was never assigned in that module) and the
+  exception was swallowed by the block's `except`, so the flag silently did
+  nothing. `infodir` is now defined; the pixel size is resolved via
+  `_ts_pixel_spacing_m()` (13parameters → adjacent GEOC*/EQA.dem_par fallback,
+  loud error otherwise); a `0:0/0:0` ref area now means "no specific ref
+  pixel" (auto: median of the lowest 1 %). Verified on the W_LEEDS real-campaign
+  TS (`TS_GEOCml1`): spherical fit, range 19.1 km, vstd mean 1.23 → 2.20 mm/yr.
+  Regression tests: `tests/test_vstd_ref_scale.py`.
+- **Whole-scene ref token `0:0/0:0`** is now accepted by every ref-area reader
+  (step 12 `120ref`, step 13 prelim ref, step 16 `read_refarea`, the standalone
+  vstd-scaling `parse_refarea`). Previously `0:0/0:0` produced an empty `[0:0]` slice,
+  i.e. `All nan in ref area` + ifg removal (the user-reported failure).
+- **Step 12 `--nullify_fix_ref` edge case:** if the prelim ref area ends up fully
+  nulled in any used ifg, step 12 now prints a prominent `*** WARNING ***` and
+  rewrites `info/12ref.txt` to `0:0/0:0` so step 13 searches for its own stable
+  point over the whole scene instead of dropping the ifgs.
+- **Docs:** `steps/_12_loop_closure.py` and `steps/_13_sb_inv.py` `-h` now carry
+  expanded parameter blocks for all nullify/noloop/ref flags (defaults, units,
+  `-l` vs `--nullify_threshold`, ori-backup interplay, loud-cancellation wording,
+  ref-area precedence + `0:0/0:0`).
+- **Step 16 new `--auto_spatial`**: estimate `-s` from the **vstd** layer
+  (results/vstd_scaled if present, else vstd): semivariogram range R → σ = R/3,
+  clipped 0.3-5 km. Precedence: `-s` explicit > `--auto_spatial` >
+  `--auto_spatial_cum` (kept, NOT deprecated). W_LEEDS check: vstd range 19.1 km
+  vs cum-5 median 16.9 km (12% diff) → both give σ = 5.00 km; the vstd path is
+  deterministic (single 2-D map) and is now the preferred default.
+- Tests: `tests/test_refarea_whole_scene.py` (reader expansion + real step 13 run
+  with a `0:0/0:0` ref), step 16 `--help` + pipeline tests; full suite
+  125 passed, 2 skipped.
+
 ### 2026-07-24 (step 13 `--nullify_noloops` bug fix + loud cancellation)
 - **BUG FIX (behavior-affecting):** `--nullify_noloops` in step 13 (
   `licsbas/steps/_13_sb_inv.py`) was **silently a no-op**: the per-patch

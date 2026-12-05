@@ -242,6 +242,20 @@ user approves which LiCSBAS2 commits to incorporate.
   `python3 tutorial/make_flowchart.py [name]`. The four PNGs live in
   `tutorial/` (they are `git add -f`-ed; `*.png` is git-ignored).
 
+## Real campaign test data (W_LEEDS)
+Canonical real-data TS for validating steps 12-16 (C-band, Leeds area, 2022-2024):
+- **`/home/espi/W_LEEDS/licsbas_test/`** — `GEOC`, `GEOCml1`, `GACOS`,
+  **`TS_GEOCml1`** (grid 292 x 348 px, pixel 84.2 x 110.9 m, cum.h5 with 60 ifgs
+  at the TS root; `results/` has vel/vstd/mask/etc.), `GEOC.MLI`, logs.
+- Established reference results there (for regression sanity): vstd semivariogram
+  range 19.1 km; cum-5 median range 16.9 km; both -> `-s` sigma 5.00 km
+  (clipped); velocity STD of the ref effect scales ~1.23 -> ~2.20 mm (mm/yr).
+- **Handle with care:** this is a live user dataset. Before running any
+  state-changing step on it, back up `results/`, `16filt_*`, `info/16parameters.txt`
+  and restore afterwards (done with `rsync -a --delete` in the 2026-07-24 session).
+- Other real stacks nearby: `/home/espi/W_LEEDS/sbovls/112A_09051_071616/TS_GEOCml20/`
+  (sbovl TS with cum.h5).
+
 ## Install / test commands
 ```bash
 # clean venv check
