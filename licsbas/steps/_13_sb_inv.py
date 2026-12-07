@@ -348,7 +348,10 @@ def main(argv=None):
                 nopngs = True
             elif o == '--nullify_noloops':
                 nullify_noloops = True
+                print('disabling n_unw_r_thre option (--nullify_noloops may lead to small no. of used ifgs)')
+                n_unw_r_thre = 0.0001  # this may lead to small no. of used ifgs - disabling this threshold
             elif o == '--nullify_noloops_use_data_after_nullification':
+                print('This is rather debug functionality - this option will be removed in future as actually not worth doing..')
                 nullify_noloops_use_data_after_nullification = True
             elif o == '--no_storepatches':
                 store_patches = False
@@ -365,6 +368,7 @@ def main(argv=None):
             elif o == '--debug':
                 debugflag = True
             elif o == '--estimate_ts_errors':
+                print('warning: TS error estimates are too simplified.')
                 estimate_ts_errors = True
         #
         if not ifgdir:
