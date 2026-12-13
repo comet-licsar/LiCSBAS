@@ -147,6 +147,7 @@ class BatchConfig:
     p02to05_thres: str = ""              # default 0.35
     p02to05_cliparea_geo: str = ""       # e.g. 130.11/131.12/34.34/34.6
     p02to05_op_GEOCdir: str = ""         # default: GEOC
+    p02to05_tophu: bool = False          # use the tophu multi-scale unwrapper (Caltech) instead of direct snaphu; requires tophu installed; takes precedence over p02to05_cascade (tophu is an alternative to cascade)
 
     # --- NISAR data access (alternative to the LiCSAR step-01 download) ---
     # When enabled, LiCSAR step 01 is replaced by:
@@ -270,7 +271,7 @@ class BatchConfig:
     p15_vmax: str = ""
     p14_vstd_ref_scale: bool = False  # step 14: remove reference effect -> results/vstd_scaled
     p15_vstd_scaled: bool = False     # step 15: use results/vstd_scaled if present
-    p16_auto_spatial_cum: str = ""    # step 16: --auto_spatial_cum NUM (estimates -s from a cum-epoch semivariogram)
+    p16_auto_spatial: bool = False   # step 16: --auto_spatial (estimates -s from the VSTD semivariogram range, sigma = R/3, clipped 0.3-5 km)
     p15_keep_isolated: bool = False
     p15_noautoadjust: bool = False
 
@@ -513,7 +514,10 @@ def build_pipeline(cfg: BatchConfig) -> List[BatchStep]:
             argv.append("--hgtcorr")
         if cfg.p02to05_gacos:
             argv.append("--gacos")
-        add("02to05", argv, note="re-unwrapping (02to05) workflow")
+        if cfg.p02to05_tophu:
+            argv.append("--tophu")
+        add("02to05", argv,
+            note="re-unwrapping (02to05) workflow" + (" [tophu unwrapper]" if cfg.p02to05_tophu else ""))
     elif start <= 2 <= end:
         if phasebias_out:
             # phase bias correction ran: step 02 reads the corrected stack
@@ -757,8 +761,8 @@ def build_pipeline(cfg: BatchConfig) -> List[BatchStep]:
     # ---------------- step 16 ----------------
     if start <= 16 <= end:
         argv = ["-t", cfg.p16_TSdir or TSdir]
-        if cfg.p16_auto_spatial_cum and not cfg.p16_filtwidth_km:
-            argv += ["--auto_spatial_cum", str(cfg.p16_auto_spatial_cum)]
+        if cfg.p16_auto_spatial and not cfg.p16_filtwidth_km:
+            argv += ["--auto_spatial"]
         _add(argv, "-s", cfg.p16_filtwidth_km)
         _add(argv, "-y", cfg.p16_filtwidth_yr)
         _add(argv, "-r", cfg.p16_deg_deramp)
@@ -920,6 +924,9 @@ def main(argv=None):
                     help="NISAR frame id(s) FID[,FID2,...] for 01-get-geotiff-nisar --frame "
                          "(e.g. 018A_01234); see its --list-frames")
     ap.add_argument("--reunw", action="store_true", help="use LiCSBAS02to05_unwrap.py (re-unwrapping workflow)")
+    ap.add_argument("--tophu", action="store_true",
+                    help="02to05: use the tophu multi-scale unwrapper (Caltech) instead of direct snaphu; "
+                         "requires tophu installed; takes precedence over cascade (tophu is its own multi-scale/cascade)")
     ap.add_argument("--gacos", action="store_true", help="enable optional GACOS step (03op)")
     ap.add_argument("--mask", action="store_true", help="enable optional unw masking step (04op)")
     ap.add_argument("--clip", action="store_true", help="enable optional clip step (05op)")
@@ -967,6 +974,8 @@ def main(argv=None):
         overrides["pNISAR_frames"] = a.nisar_frames
     if a.reunw:
         overrides["run_reunw"] = True
+    if a.tophu:
+        overrides["p02to05_tophu"] = True
     if a.gacos or a.gacos_corr:
         overrides["do03op_GACOS"] = True
     if a.mask:

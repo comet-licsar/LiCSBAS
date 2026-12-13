@@ -120,7 +120,10 @@ def test_estimate_range_km_smoke():
 
 
 def test_estimate_spatial_sigma_km():
-    """--auto_spatial_cum core: median range over sampled epochs -> sigma = R/3 (clipped)."""
+    """General semivariogram library utility (median range over sampled epochs -> sigma = R/3 (clipped))
+    - still available to users of licsbas.variogram_lib even though the
+    step-16 ``--auto_spatial_cum`` CLI flag was removed (--auto_spatial is
+    the recommended way)."""
     def blob(seed):
         rng = np.random.RandomState(seed)
         L, W = 80, 100
@@ -146,9 +149,10 @@ def test_estimate_spatial_sigma_km():
     assert len(st3['epochs']) == 3
 
 
-def test_step16_help_lists_both_auto_spatial_flags():
-    """Wiring smoke: step 16 exposes --auto_spatial (vstd) alongside the
-    existing --auto_spatial_cum, and the vstd estimation pipeline yields a
+def test_step16_help_lists_auto_spatial_flag():
+    """Wiring smoke: step 16 exposes the recommended ``--auto_spatial`` flag,
+    and the now-removed ``--auto_spatial_cum`` is gone (superseded by the
+    vstd-based --auto_spatial); the vstd estimation pipeline yields a
     valid sigma within the 0.3-5 km clip."""
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     r = subprocess.run([sys.executable, os.path.join(root, 'licsbas', 'steps', '_16_filt_ts.py'), '-h'],
@@ -156,7 +160,8 @@ def test_step16_help_lists_both_auto_spatial_flags():
     assert r.returncode == 0, r.stdout + r.stderr
     assert r.returncode == 0
     assert '--auto_spatial' in r.stdout
-    assert '--auto_spatial_cum' in r.stdout
+    # the removed flag must no longer be advertised
+    assert '--auto_spatial_cum' not in r.stdout
 
     # the vstd -> sigma pipeline itself (same math step 16 --auto_spatial uses)
     import numpy as np

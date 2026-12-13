@@ -1,5 +1,37 @@
 # Changelog — LiCSBAS
 
+### 2026-12-12 (tophu unwrapper; `--auto_spatial_cum` removed)
+- **Tophu integration** (optional `--tophu` in step `LiCSBAS02to05_unwrap.py`):
+  tophu (Caltech multi-scale 2-D unwrapper, https://tophu.readthedocs.io) becomes the
+  primary unwrapper instead of a direct SNAPHU call, operating on the prepared phase
+  (after optional clipping, GACOS correction/removal, Goldstein/ADF filtering, gap-filling).
+  - guarded: the step checks tophu is installed FIRST; if missing it CANCELS (exit 2) with
+    installation instructions (`git clone https://github.com/opera-adt/tophu` + `conda install
+    --file requirements.txt --channel conda-forge` + `pip install --no-deps .`).
+  - tophu is an **alternative to `--cascade`**: if both are given, tophu takes precedence and
+    cascade is disabled (loud WARNING; double cascading is not recommended/tested).
+    Resolution lives in licsar_extra `process_frame`, so all callers behave consistently.
+  - requires the goldstein/ADF path; with `--filter gauss` it falls back to SNAPHU with a warning.
+  licsar_extra (`python/lics_unwrap.py`): `process_frame(..., use_tophu=False)` threaded through
+  `check_and_process_ifg` → `process_ifg[_pair]` → `process_ifg_core`; the direct SNAPHU call is
+  replaced by `unwrap_with_tophu(...)`, and the post-unwrap SNAPHU residual pass is suppressed
+  (tophu refines coarse→fine itself). New helpers: `check_tophu()` and `unwrap_with_tophu()`.
+  Per-tile engine: `isce3.unwrap.SnaphuUnwrap` (unless ICU/PHASS is selected).
+  Batch (Rule 9 — both maintained): `batch_LiCSBAS.sh` `p02to05_tophu="y"`; `licsbas/batch.py`
+  `BatchConfig.p02to05_tophu=True` + CLI `licsbas-batch --tophu`. Smoke-tested: `-h` OK, and
+  `--tophu` without tophu → clean cancel + instructions (end-to-end run pending tophu install).
+- **`--auto_spatial_cum` deprecated/REMOVED** (user approval): the cum-epoch semivariogram
+  option is gone from step 16 (flag, parse, estimation, usage/help), `batch_LiCSBAS.sh`, and
+  `licsbas/batch.py` (`p16_auto_spatial` bool → `--auto_spatial`). `--auto_spatial` (vstd-based,
+  σ = R/3 clipped 0.3-5 km) is now the only auto `-s` option. `variogram_lib.
+  estimate_spatial_sigma_km` remains as a general semivariogram utility (still tested).
+- Tests: 125 passed, 2 skipped (`tests/test_vstd_ref_scale.py` updated to assert the
+  removed flag is no longer advertised).
+
+### 2026-12-07 (disabling n_unw_r_thre if nullify_noloops)
+- Step 13: when `--nullify_noloops` is active, `n_unw_r_thre` is disabled (so loop-closure
+  based nullification does not fight with noloop nullification) (see commit c77187b).
+
 ### 2026-07-24 (ref-area robustness, docs, step 16 `--auto_spatial`)
 - **Step 14 `--vstd_ref_scale` fixed** (`licsbas/steps/_14_vel_std.py`): the
   block crashed with `NameError: name 'infodir' is not defined` (a latent

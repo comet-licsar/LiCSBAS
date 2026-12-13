@@ -23,7 +23,9 @@ README badge links must use the `towards-v3` branch until the v3 release).
     rankdir=...)`, workflow registry `@register_workflow(name, desc)` with
     workflows **`standard`, `reunw_5`, `sbovl`, `sbovl_abs`, `nisar`** —
     `licsbas-batch --list-workflows`, `--workflow <name>`, `--check-only`,
-    `--flowchart x.png` (portrait PNG by default).
+    `--flowchart x.png` (portrait PNG by default). CLI convenience flags include
+    `--reunw` and **`--tophu`** (02to05 tophu unwrapper; see the tophu section
+    below).
   - `licsbas/flowchart.py` — Graphviz `dot` (subprocess; **no python
     `graphviz` dep**): `FlowStep(name,details,active,phase,note,alt)`,
     `render_flowchart(steps, out_png, title=..., rankdir=...)`. `rankdir` is
@@ -117,13 +119,17 @@ user approves which LiCSBAS2 commits to incorporate.
 - Step 14 `--vstd_ref_scale` → `results/vstd_scaled{,_abs}` + params
   (batch: `p14_vstd_ref_scale` / `p14_vstd_ref_scale="y"`).
 - Step 15 `--vstd_scaled` → uses `results/vstd_scaled` if present
-- Step 16 `--auto_spatial` (2026-07-24): estimate `-s` from **vstd** (reference-effect
-  already removed when `results/vstd_scaled` exists, else `results/vstd`):
-  semivariogram range R → σ = R/3, clipped 0.3-5 km. Precedence: `-s` explicit >
-  `--auto_spatial` > `--auto_spatial_cum` (kept, NOT deprecated). Validated on the
-  W_LEEDS real-campaign TS: vstd range **19.1 km** vs cum-5 median **16.9 km** (12% diff),
-  both → σ = 5.00 km ⇒ the two agree; the vstd path is deterministic (single 2-D map,
-  no random epoch sampling) and is now the preferred default.
+- Step 16 `--auto_spatial` (added 2026-12-05; cleaned 2026-12-12): estimate `-s` from **vstd**
+  (reference-effect already removed when `results/vstd_scaled` exists, else `results/vstd`):
+  semivariogram range R → σ = R/3, clipped 0.3-5 km. Precedence: explicit `-s` >
+  `--auto_spatial`. Validated on the W_LEEDS real-campaign TS: vstd range **19.1 km** →
+  σ **5.00 km** (the removed cum-epoch variant gave 16.9 km median → the same 5.00 km);
+  the vstd path is deterministic (single 2-D map, no random epoch sampling) and is THE
+  auto option. **2026-12-12: `--auto_spatial_cum NUM` was deprecated/REMOVED** from step 16
+  (flag, parse, estimation, usage/help), from `batch_LiCSBAS.sh` (`p16_auto_spatial` "y")
+  and from `licsbas/batch.py` (`p16_auto_spatial=True`). The general utility
+  `variogram_lib.estimate_spatial_sigma_km` remains for library users (still tested in
+  `tests/test_vstd_ref_scale.py`).
 - Step 14 `--vstd_ref_scale` fixed 2026-07-24: `NameError(infodir)` was silently
   swallowed by the block's `except` (the original bug). `infodir` is now defined;
   pixel size is resolved from `13parameters.txt` with a robust fallback
@@ -138,16 +144,48 @@ user approves which LiCSBAS2 commits to incorporate.
 - Step 16: ref precedence **`15ref.txt > 13ref.txt > 12ref.txt`**
   (`read_refarea`); the stable point is the 15ref centre (or min-RMS pixel
   otherwise) and the area actually used is always written to `16ref.txt`.
-  `--auto_spatial_cum NUM` samples NUM random **cum-layer** epochs (the
-  atmosphere is still present there, unlike in velocity), fits a semivariogram
-  to each, takes the **median range R** and uses **sigma = R/3** (clipped
-  0.3-5 km) as the spatial window `-s` (batch `p16_auto_spatial_cum`; ignored
-  if `-s` is given explicitly). The range is a correlation length, NOT a
-  filter sigma (which is why R is not used directly).
-- **Rule 9 applies**: all four options exist in `batch_LiCSBAS.sh`
-  (`p14_vstd_ref_scale`, `p15_vstd_scaled`, `p16_auto_spatial_cum`) AND in
-  `licsbas/batch.py` (`BatchConfig.p14_vstd_ref_scale`, `p15_vstd_scaled`,
-  `p16_auto_spatial_cum`). Tests: `tests/test_vstd_ref_scale.py`.
+  `--auto_spatial_cum NUM` (REMOVED 2026-12-12 — superseded by the vstd-based
+  `--auto_spatial`; it sampled NUM random **cum-layer** epochs, fitted a
+  semivariogram to each and used median range R → σ = R/3, clipped 0.3-5 km; it
+  is no longer exposed in step 16, the batch engine or the shell batch script).
+- **Rule 9 applies**: all options exist in `batch_LiCSBAS.sh`
+  (`p14_vstd_ref_scale`, `p15_vstd_scaled`, `p16_auto_spatial`)
+  AND in `licsbas/batch.py` (`BatchConfig.p14_vstd_ref_scale`, `p15_vstd_scaled`,
+  `p16_auto_spatial`). Tests: `tests/test_vstd_ref_scale.py`.
+
+## Tophu unwrapper (02to05 `--tophu`, added 2026-12-12)
+- **Purpose:** use the *tophu* multi-scale 2-D phase-unwrapping framework (Caltech,
+  https://tophu.readthedocs.io) as the **primary** unwrapper of the `02to05_unwrap`
+  step, instead of a direct SNAPHU call. TopHu operates on the fully prepared phase
+  (after optional clipping, GACOS correction/removal, Goldstein/ADF filtering and
+  gap-filling) and performs its own coarse→fine multi-scale cascade. It is an
+  **alternative to `--cascade`**, not an add-on.
+- **Optional + guarded:** `--tophu` defaults OFF. The step checks, before any
+  processing, that tophu is importable (`unw.check_tophu()`); if it is not, the step
+  **cancels (exit code 2)** and prints installation instructions
+  (`git clone https://github.com/opera-adt/tophu`; `conda install --file requirements.txt
+  --channel conda-forge`; `pip install --no-deps .`). Tophu is NOT on PyPI.
+- **Cascade precedence:** `--tophu` and `--cascade` are alternatives. If both are
+  given, tophu takes precedence and **cascade is disabled** (a clear WARNING is
+  printed); running both would perform *double cascading*, which is not
+  recommended/tested. This resolution lives in `licsar_extra` `process_frame`, so all
+  callers behave consistently.
+- **Filter requirement:** tothu runs in the Goldstein/ADF path (the LiCSBAS default).
+  With `--filter gauss` the run **falls back to SNAPHU with a warning** (the ADF/Goldstein
+  consistence path that topu builds on is not used).
+- **Integration point (licsar_extra):** `python/lics_unwrap.py` `process_frame(...,
+  use_tophu=False)` → threaded through `check_and_process_ifg` → `process_ifg` /
+  `process_ifg_pair` → `process_ifg_core`. In the core, when `use_tophu` is set the
+  direct `unwrap_np(...)` SNAPHU call is replaced by `unwrap_with_tophu(...)` (GeoTIFF via
+  rasterio + `tophu.multiscale_unwrap`), and the post-unwrap SNAPHU residual pass is
+  suppressed (topu already refines coarse→fine). `check_tophu()`/`unwrap_with_tophu()`
+  are new helpers in `licsar_extra`. `unwrap_with_tophu` uses `isce3.unwrap.SnaphuUnwrap`
+  as the per-tile engine unless ICU/PHASS is selected.
+- **CLI + batch (both maintained, Rule 9):**
+  - step `LiCSBAS02to05_unwrap.py --tophu` (see its `-h`);
+  - `batch_LiCSBAS.sh`: `p02to05_tophu="y"` (adds `--tophu` when the 02to05 route runs);
+  - `licsbas/batch.py`: `BatchConfig.p02to05_tophu=True` (adds `--tophu`) and a CLI
+    `licsbas-batch --tophu` convenience flag.
 
 ## Step 13 `--nullify_noloops` (bug fix 2026-07-24)
 - **BUG (fixed):** v3 step 13 nulled noloop ifgs with in-place numpy writes inside

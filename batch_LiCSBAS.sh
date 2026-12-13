@@ -66,6 +66,7 @@ p02to05_filter="" # gold, gauss or adf. Default: 'gold'
 p02to05_thres="" # default: 0.35. Spatial consistence of the interferogram. Recommended to keep this value. If too much is masked, may try getting close to 0 (although, this would introduce some unw errors)
 p02to05_cliparea_geo=$p05_clip_range_geo # setting the clip range, e.g. 130.11/131.12/34.34/34.6 (in deg)
 p02to05_n_para=$n_para
+p02to05_tophu=""    # y/n. default: "n". Use the tophu multi-scale unwrapper (Caltech) as the primary unwrapper instead of direct snaphu. Requires tophu installed; takes precedence over p02to05_cascade (tophu is an alternative to cascade)
 p02to05_op_GEOCdir="" # by default, if none, it will use GEOC directory
 
 
@@ -128,7 +129,7 @@ p16_filtwidth_km=""	# default: 2 km
 p16_filtwidth_yr=""	# default: avg_interval*3 yr
 p16_deg_deramp=""	# 1, bl, or 2. default: no deramp
 p16_demerr="n"	# y/n. default: n
-p16_auto_spatial_cum=""	# NUM (int). default: not used. --auto_spatial_cum NUM: estimates -s from the median semivariogram range of NUM random CUM epochs (sigma = R/3, clipped 0.3-5 km); ignored if -s given
+p16_auto_spatial=""	# y/n. default: "n". --auto_spatial: estimate -s from the VSTD semivariogram range (sigma = R/3, clipped 0.3-5 km); ignored if -s given
 p16_hgt_linear="n"	# y/n. default: n
 p16_hgt_min=""	# default: 200 (m)
 p16_hgt_max=""  # default: 10000 (m)
@@ -270,6 +271,7 @@ if [ "$skipstep02" -eq 1 ]; then
   if [ "$p02to05_cascade" == "y" ]; then p02to05_op="$p02to05_op --cascade"; fi
   if [ "$p02to05_hgtcorr" == "y" ]; then p02to05_op="$p02to05_op --hgtcorr"; fi
   if [ "$p02to05_gacos" == "y" ]; then p02to05_op="$p02to05_op --gacos"; fi
+  if [ "$p02to05_tophu" == "y" ]; then p02to05_op="$p02to05_op --tophu"; fi
 
   # Execute or check-only mode
   if [ "$check_only" == "y" ]; then
@@ -814,7 +816,7 @@ if [ $start_step -le 16 -a $end_step -ge 16 ];then
   if [ ! -z "$p16_TSdir" ];then p16_op="$p16_op -t $p16_TSdir";
     else p16_op="$p16_op -t $TSdir"; fi
   if [ ! -z "$p16_filtwidth_km" ];then p16_op="$p16_op -s $p16_filtwidth_km"; fi
-  if [ ! -z "$p16_auto_spatial_cum" ] && [ -z "$p16_filtwidth_km" ];then p16_op="$p16_op --auto_spatial_cum $p16_auto_spatial_cum"; fi
+  if [ "$p16_auto_spatial" == "y" ] && [ -z "$p16_filtwidth_km" ];then p16_op="$p16_op --auto_spatial"; fi
   if [ ! -z "$p16_filtwidth_yr" ];then p16_op="$p16_op -y $p16_filtwidth_yr"; fi
   if [ ! -z "$p16_deg_deramp" ];then p16_op="$p16_op -r $p16_deg_deramp"; fi
   if [ "$p16_demerr" == "y" ];then p16_op="$p16_op --demerr"; fi
