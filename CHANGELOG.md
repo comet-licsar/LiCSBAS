@@ -1,5 +1,35 @@
 # Changelog — LiCSBAS
 
+### 2026-12-17 (LiCSAtmo atmospheric correction — new optional step 15op, EXPERIMENTAL)
+- **New optional step `LiCSBAS15op_licsatmo`** (entry point `licsbas-15op-licsatmo`,
+  `licsbas/steps/_15op_licsatmo.py`, `bin/LiCSBAS15op_licsatmo.py` wrapper): an
+  ICASAR-based atmospheric correction that runs *between* step 15 and step 16.
+  It estimates the turbulent/ionospheric component of the cumulative time series
+  (ICASAR ICA + HDBSCAN), removes it, and writes a **corrected** cumulative/velocity
+  series out as a new h5 (default `cum_filt_licsatmo.h5`) plus PNGs. It is a parallel
+  estimate — it does NOT modify the regular `cum.h5` / `cum_filt.h5`. CLI uses
+  **argparse** (like `_02op_phasebias`), not getopt.
+- **New `licsatmo` extra** (`pyproject.toml`): the `licsatmo` + `licsalert` packages
+  are **git-only** (not on PyPI) and are pulled from the `comet-licsar` remotes,
+  together with `scikit-image`/`scikit-learn`. Install with
+  `pip install "licsbas[licsatmo]"`. Both are imported **lazily** (inside functions)
+  so `-h`, `--dry-run` and `import licsbas` all work without them. Deliberately
+  **kept out of `[all]`** so the base `pip install licsbas[all]` stays pip-friendly.
+- **Both batch mechanisms wired (rule 9):**
+  - python: `licsbas-batch --licsatmo` (+ `--licsatmo-tica`, `--licsatmo-filtered`,
+    `--licsatmo-sources`) → `BatchConfig.p15op_*`; emitted in `build_pipeline`
+    between steps 15 and 16 (key `"15op"`, `optional=True`).
+  - shell: `p15op_licsatmo="y"` + `p15op_*` vars in `batch_LiCSBAS.sh`; the block runs
+    only when enabled and `15` is in `[start_step, end_step]`.
+- **Step 15op CLI:** `--sica-tica sica|tica`; `--n-pca-start/--n-pca-stop` (ICASAR PCA
+  range, default 6/7); `--mask-type licsbas|dem`; `--filtered` (read `cum_filt.h5`);
+  `--sources-to-discard` (default automatic); `--downsample-run` (default `1.0` = no
+  in-place downsampling, required to avoid destroying the input); `--out-name`
+  (default `cum_filt_licsatmo.h5`). Non-blocking: no `plt.show()`; figures saved to PNG.
+- **Docs:** `SKILL.md` gained a dedicated "Step 15op — LiCSAtmo" section; the `licsatmo`
+  extra is listed under the optional-deps rule; `batch_LiCSBAS.sh` header lists the new
+  optional step.
+
 ### 2026-07-24 (ref-area robustness, docs, step 16 `--auto_spatial`)
 - **Step 14 `--vstd_ref_scale` fixed** (`licsbas/steps/_14_vel_std.py`): the
   block crashed with `NameError: name 'infodir' is not defined` (a latent

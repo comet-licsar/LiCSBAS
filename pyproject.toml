@@ -67,6 +67,16 @@ viewer = [
     "contextily",
     "Pillow",
 ]
+# Atmospheric correction via ICASAR (step 15op, EXPERIMENTAL).  These are git-only
+# packages (NOT on PyPI) and pull a heavy stack (scikit-image, scikit-learn, hdbscan);
+# they are intentionally left out of [all] so the base install stays pip-friendly.
+# Requires a working GDAL install (hard dependency of LiCSAlert).
+licsatmo = [
+    "licsalert @ git+https://github.com/comet-licsar/LiCSAlert.git",
+    "licsatmo @ git+https://github.com/comet-licsar/LiCSAtmo.git",
+    "scikit-image",
+    "scikit-learn",
+]
 all = [
     "licsbas[unwrap,plot,ml,viewer]",
 ]
@@ -101,6 +111,7 @@ licsbas-132-unwrapping-correction = "licsbas.steps._132_unwrapping_correction:ma
 licsbas-133-write-h5 = "licsbas.steps._133_write_h5:main"
 licsbas-14-vel-std = "licsbas.steps._14_vel_std:main"
 licsbas-15-mask-ts = "licsbas.steps._15_mask_ts:main"
+licsbas-15op-licsatmo = "licsbas.steps._15op_licsatmo:main"   # optional; EXPERIMENTAL; needs the git-only licsatmo + licsalert packages
 licsbas-16-filt-ts = "licsbas.steps._16_filt_ts:main"
 licsbas-17-plot-corrections = "licsbas.steps._17_plot_corrections:main"
 # Auxiliary / utility tools
@@ -170,5 +181,5 @@ include = ["licsbas*"]
 
 [tool.mypy]
 # Baseline: the package must type-check clean with these settings.
-# (Full --strict / check_untyped_defs is tracked as a v3.1+ goal; see TODONEXT.md.)
+# (Full --strict / check_untyped_defs is tracked as a v3.1+ goal; see .dev_notes/TODONEXT.md.)
 ignore_missing_imports = true

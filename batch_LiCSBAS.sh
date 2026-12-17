@@ -13,6 +13,7 @@
 #  13: LiCSBAS13_sb_inv.py
 #  14: LiCSBAS14_vel_std.py
 #  15: LiCSBAS15_mask_ts.py
+#  (optional, EXPERIMENTAL) 15op: LiCSBAS15op_licsatmo.py   - LiCSAtmo atmospheric correction (needs licsatmo+licsalert pkgs)
 #  16: LiCSBAS16_filt_ts.py
 
 #
@@ -192,6 +193,17 @@ p15_vmax=""	# default: auto (mm/yr)
 p15_keep_isolated="n"	# y/n. default: n
 p15_noautoadjust="n" # y/n. default: n
 p15_vstd_scaled="n" # y/n. default: n. y: use results/vstd_scaled (if it exists) in place of vstd
+# ---- step 15op (EXPERIMENTAL LiCSAtmo atmospheric correction; needs licsatmo + licsalert git-only pkgs) ----
+p15op_licsatmo="n"	# y/n. default: n. y: run LiCSBAS15op_licsatmo.py after step 15
+p15op_sica_tica="sica"	# sica | tica
+p15op_n_pca_start="6"	# first ICASAR PCA component
+p15op_n_pca_stop="7"	# last ICASAR PCA component
+p15op_mask_type="licsbas"	# licsbas | dem
+p15op_filtered="n"	# y/n. y: read cum_filt.h5 instead of cum.h5
+p15op_sources_to_discard=""	# e.g. 0,2 (comma/space sep). default: automatic
+p15op_downsample_run="1.0"	# spatial downsampling factor for the run
+p15op_out_name="cum_filt_licsatmo.h5"
+# ---- end step 15op ----
 p16_TSdir=""    # default: TS_$GEOCmldir
 p16_nomask="n"	# y/n. default: n
 p16_n_para=$n_para   # default: # of usable CPU
@@ -808,6 +820,29 @@ if [ $start_step -le 15 -a $end_step -ge 15 ];then
     if [ ${PIPESTATUS[0]} -ne 0 ];then exit 1; fi
   fi
 fi
+
+# ---- step 15op (EXPERIMENTAL: LiCSAtmo atmospheric correction) ----
+if [ "$p15op_licsatmo" == "y" ] && [ $start_step -le 15 -a $end_step -ge 15 ];then
+  p15op_op=""
+  if [ ! -z "$p15_TSdir" ];then p15op_op="$p15op_op -t $p15_TSdir";
+    else p15op_op="$p15op_op -t $TSdir"; fi
+  p15op_op="$p15op_op --sica-tica $p15op_sica_tica"
+  if [ ! -z "$p15op_n_pca_start" ];then p15op_op="$p15op_op --n-pca-start $p15op_n_pca_start"; fi
+  if [ ! -z "$p15op_n_pca_stop" ];then p15op_op="$p15op_op --n-pca-stop $p15op_n_pca_stop"; fi
+  p15op_op="$p15op_op --mask-type $p15op_mask_type"
+  if [ "$p15op_filtered" == "y" ];then p15op_op="$p15op_op --filtered"; fi
+  if [ ! -z "$p15op_sources_to_discard" ];then p15op_op="$p15op_op --sources-to-discard $p15op_sources_to_discard"; fi
+  if [ ! -z "$p15op_downsample_run" ];then p15op_op="$p15op_op --downsample-run $p15op_downsample_run"; fi
+  if [ ! -z "$p15op_out_name" ];then p15op_op="$p15op_op --out-name $p15op_out_name"; fi
+
+  if [ "$check_only" == "y" ];then
+    echo "LiCSBAS15op_licsatmo.py $p15op_op"
+  else
+    LiCSBAS15op_licsatmo.py $p15op_op 2>&1 | tee -a $log
+    if [ ${PIPESTATUS[0]} -ne 0 ];then exit 1; fi
+  fi
+fi
+# ---- end step 15op ----
 
 if [ $start_step -le 16 -a $end_step -ge 16 ];then
   p16_op=""

@@ -59,11 +59,12 @@ README badge links must use the `towards-v3` branch until the v3 release).
 ## Hard rules (v3.0.0)
 1. **Optional deps are optional.** `licsar_extra` (`unwrap`/`nisar` extras),
    `pygmt`, `ipympl`, `contextily`, `Pillow`, `networkx`, `seaborn`,
-   `scikit-learn`, `usgs-libcomcat`, and the NISAR stack
+   `scikit-learn`, `usgs-libcomcat`, the git-only `licsatmo` + `licsalert`
+   packages (`licsatmo` extra), and the NISAR stack
    (`asf_search`, `h5py`, `rasterio`, `rioxarray`, `xarray`, `dask`, `pyproj`,
-   `statsmodels`) are extras (`unwrap`, `nisar`, `viewer`, `plot`, `ml`) or
-   manual installs (libcomcat). Any module-level import of them must be inside
-   `try/except` or inside a function, with a helpful error
+   `statsmodels`) are extras (`unwrap`, `nisar`, `viewer`, `plot`, `ml`,
+   `licsatmo`) or manual installs (libcomcat). Any module-level import of them
+   must be inside `try/except` or inside a function, with a helpful error
    (`pip install 'licsbas[<extra>]'`) raised only at runtime use. NISAR modules
    are imported lazily (`_get_nds()` in `_01_get_geotiff_nisar`, `_nd` in
    `_nisar2geoc`) so `-h` works without the extras.
@@ -100,7 +101,7 @@ detection (`fcd0b6d`). **The 02to05 route was audited and needs none of them.**
 `EQA.dem_par` is only written when missing ⇒ stale `GEOCml*` outputs should be
 regenerated after an upgrade.
 **New upstream activity: use the `licsbas2-track` skill** (routine: `./track_licsbas2.sh` +
-decision log `LICSBAS2_UPDATES.md`) — report/recommend first, code only after the
+decision log `.dev_notes/LICSBAS2_UPDATES.md`) — report/recommend first, code only after the
 user approves which LiCSBAS2 commits to incorporate.
 
 ## Velocity uncertainty & reference selection (v3, 2026-12)
@@ -185,6 +186,37 @@ user approves which LiCSBAS2 commits to incorporate.
 - Test: `tests/test_refarea_whole_scene.py` (step16 reader expansion, script centre, real
   step-13 run with a `0:0/0:0` ref file → 'using the WHOLE SCENE', no 'All nan in ref area').
 
+## Step 15op — LiCSAtmo atmospheric correction (EXPERIMENTAL, optional)
+- **What it is:** a standalone, ICASAR-based atmospheric correction step that
+  runs *between* step 15 and step 16 (optional, off by default). It estimates the
+  turbulent/ionospheric (atmospheric) component of the cumulative time series with
+  ICASAR (independent-component analysis + HDBSCAN clustering), removes it, and writes
+  a corrected cumulative/velocity series out as a **new h5** (default
+  `cum_filt_licsatmo.h5`) plus PNGs. It is a *parallel* estimate — it does not modify
+  the regular `cum.h5` / `cum_filt.h5`.
+- **Entry point:** `licsbas-15op-licsatmo` (module `licsbas.steps._15op_licsatmo`,
+  `bin/LiCSBAS15op_licsatmo.py`). CLI uses **argparse** (like `_02op_phasebias`), not
+  getopt.
+- **Dependencies (EXPERIMENTAL, git-only):** the `licsatmo` + `licsalert` packages are
+  NOT on PyPI — install with `pip install "licsbas[licsatmo]"` (pulls them from the
+  `comet-licsar` git remotes + `scikit-image`/`scikit-learn`). Both are imported
+  **lazily inside functions** so `-h`/`--dry-run` and `import licsbas` work without them
+  (rule 1). A working **GDAL** install is a hard requirement (LiCSAlert uses it).
+- **Batch wiring (both systems, rule 9):**
+  - python: `--licsatmo` (enable), `--licsatmo-tica`, `--licsatmo-filtered`,
+    `--licsatmo-sources` → `BatchConfig.p15op_licsatmo` etc.; emitted in
+    `build_pipeline` between step 15 and 16 (key `"15op"`), `optional=True`.
+  - shell: `p15op_licsatmo="y"` + `p15op_*` vars in `batch_LiCSBAS.sh`; the block
+    runs only when `p15op_licsatmo == "y"` and `15` is in `[start_step, end_step]`.
+- **Key semantics:** `--sica-tica sica|tica`; `--n-pca-start/--n-pca-stop` (ICASAR PCA
+  component range, default 6/7); `--mask-type licsbas|dem`; `--filtered` reads
+  `cum_filt.h5` instead of `cum.h5`; `--sources-to-discard` (comma/space list, default
+  automatic); `--downsample-run` (default `1.0` = no in-place downsampling, which is
+  required to avoid destroying the input); `--out-name` (default
+  `cum_filt_licsatmo.h5`). Non-blocking: no `plt.show()`; figures are saved to PNG.
+- **Not in `[all]`:** the `licsatmo` extra is deliberately kept out of `all` so the base
+  `pip install licsbas[all]` stays pip-friendly (git-only deps + heavy stack).
+
 ## NISAR data access (optional, experimental)
 - `licsbas-01-get-geotiff-nisar`: ASF bbox search + streamed download of NISAR
   CSL2 **GUNW `.h5`** (LiCSBAS uses GUNW only — **GSLC is not used at all**)
@@ -218,7 +250,7 @@ user approves which LiCSBAS2 commits to incorporate.
   `(module, argv)`), or run `licsbas-<name>` on `PATH`.
 - Error style for missing optional deps:
   `raise RuntimeError(f"Step X needs package Y — install with: pip install 'licsbas[extra]'")`
-- Keep `STATUS.md` / `TODONEXT.md` / `CHANGELOG.md` updated in long sessions
+- Keep `.dev_notes/STATUS.md` / `.dev_notes/TODONEXT.md` / `CHANGELOG.md` updated in long sessions
   (they are the compaction-safe progress log for this repo).
 - Release: tag `v3.x.y`, GitHub release, then `pip` users get it via
   `pip install git+https://github.com/comet-licsar/LiCSBAS.git@v3.x.y`.

@@ -120,7 +120,7 @@ from licsbas import plot_lib
 import warnings
 import matplotlib
 try:
-    get_ipython  # noqa: F821  (defined when running inside an IPython/Jupyter kernel)
+    get_ipython  # type: ignore[name-defined]  # noqa: F821  (defined when running inside an IPython/Jupyter kernel)
     _IN_IPYTHON = True
 except NameError:
     _IN_IPYTHON = False

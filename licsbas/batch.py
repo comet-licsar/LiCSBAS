@@ -54,6 +54,7 @@ _STEP_MODULES = {
     "131corr":    ("licsbas.steps._131_corrections",           "LiCSBAS131_corrections.py"),
     "14":         ("licsbas.steps._14_vel_std",                "LiCSBAS14_vel_std.py"),
     "15":         ("licsbas.steps._15_mask_ts",                "LiCSBAS15_mask_ts.py"),
+    "15op":       ("licsbas.steps._15op_licsatmo",             "LiCSBAS15op_licsatmo.py"),
     "16":         ("licsbas.steps._16_filt_ts",                "LiCSBAS16_filt_ts.py"),
     "eqoffs":     ("licsbas.scripts._get_eqoffsets",         "LiCSBAS_get_eqoffsets.py"),
     "residcheck": ("licsbas.scripts._resid_check",           "LiCSBAS_resid_check.py"),
@@ -82,6 +83,7 @@ _PHASES = {
     "residcheck": "Time-series estimation (steps 11-13)",
     "14": "Velocity, masking & filtering (steps 14-16)",
     "15": "Velocity, masking & filtering (steps 14-16)",
+    "15op": "Velocity, masking & filtering (steps 14-16) [EXPERIMENTAL]",
     "16": "Velocity, masking & filtering (steps 14-16)",
     "01nisar": "NISAR data access (01-nisar)",
     "nisar2geoc": "GEOC conversion (nisar2geoc)",
@@ -273,6 +275,19 @@ class BatchConfig:
     p16_auto_spatial_cum: str = ""    # step 16: --auto_spatial_cum NUM (estimates -s from a cum-epoch semivariogram)
     p15_keep_isolated: bool = False
     p15_noautoadjust: bool = False
+
+    # step 15op (EXPERIMENTAL): LiCSAtmo atmospheric correction (needs licsatmo + licsalert git-only pkgs)
+    p15op_licsatmo: bool = False          # run LiCSBAS15op_licsatmo.py after step 15
+    p15op_sica_tica: str = "sica"         # sica | tica
+    p15op_n_pca_start: str = "6"          # first ICASAR PCA component
+    p15op_n_pca_stop: str = "7"           # last ICASAR PCA component
+    p15op_mask_type: str = "licsbas"      # licsbas | dem
+    p15op_filtered: bool = False          # read cum_filt.h5 instead of cum.h5
+    p15op_sources_to_discard: str = ""    # e.g. "0,2" (default: automatic)
+    p15op_store_components: bool = False  # also write the IC spatial-maps dataset
+    p15op_downsample_run: str = "1.0"     # spatial downsampling factor for the run
+    p15op_out_name: str = "cum_filt_licsatmo.h5"
+    p15op_options: str = ""               # extra pass-through options for step 15op
 
     p16_TSdir: str = ""
     p16_filtwidth_km: str = ""           # default 2
@@ -754,6 +769,24 @@ def build_pipeline(cfg: BatchConfig) -> List[BatchStep]:
             argv.append("--vstd_scaled")
         add("15", argv)
 
+    # ---------------- step 15op (EXPERIMENTAL: LiCSAtmo) ----------------
+    if start <= 15 <= end and cfg.p15op_licsatmo:
+        argv = ["-t", cfg.p15_TSdir or TSdir]
+        argv += ["--sica-tica", cfg.p15op_sica_tica]
+        _add(argv, "--n-pca-start", cfg.p15op_n_pca_start)
+        _add(argv, "--n-pca-stop", cfg.p15op_n_pca_stop)
+        argv += ["--mask-type", cfg.p15op_mask_type]
+        if cfg.p15op_filtered:
+            argv.append("--filtered")
+        _add(argv, "--sources-to-discard", cfg.p15op_sources_to_discard)
+        if cfg.p15op_store_components:
+            argv.append("--store-components")
+        _add(argv, "--downsample-run", cfg.p15op_downsample_run)
+        argv += ["--out-name", cfg.p15op_out_name]
+        argv += cfg.p15op_options.split()
+        add("15op", argv, optional=True,
+            note="LiCSAtmo atmospheric correction (EXPERIMENTAL; needs licsatmo+licsalert pkgs)")
+
     # ---------------- step 16 ----------------
     if start <= 16 <= end:
         argv = ["-t", cfg.p16_TSdir or TSdir]
@@ -926,6 +959,15 @@ def main(argv=None):
     ap.add_argument("--era5", action="store_true", help="enable optional ERA5 step (06op/03op_ERA5)")
     ap.add_argument("--phasebias", action="store_true",
                     help="enable phase bias correction (02op; requires the 'phasebias' package)")
+    ap.add_argument("--licsatmo", action="store_true",
+                    help="enable LiCSAtmo atmospheric correction (15op; EXPERIMENTAL; "
+                         "requires the git-only licsatmo + licsalert packages)")
+    ap.add_argument("--licsatmo-tica", dest="licsatmo_tica", action="store_true",
+                    help="step 15op: use tica mode (default sica)")
+    ap.add_argument("--licsatmo-filtered", dest="licsatmo_filtered", action="store_true",
+                    help="step 15op: read cum_filt.h5 instead of cum.h5")
+    ap.add_argument("--licsatmo-sources", dest="licsatmo_sources", default="",
+                    help="step 15op: comma/space separated source indices to discard (e.g. 0,2)")
     ap.add_argument("--no-multi-prime", dest="multi_prime", action="store_false",
                     help="turn OFF step 12: --multi_prime (on by default)")
     ap.add_argument("--nullify", action="store_true", help="step 12: --nullify")
@@ -977,6 +1019,14 @@ def main(argv=None):
         overrides["do06op_ERA5"] = True
     if a.phasebias:
         overrides["do02op_phasebias"] = True
+    if a.licsatmo:
+        overrides["p15op_licsatmo"] = True
+    if a.licsatmo_tica:
+        overrides["p15op_sica_tica"] = "tica"
+    if a.licsatmo_filtered:
+        overrides["p15op_filtered"] = True
+    if a.licsatmo_sources:
+        overrides["p15op_sources_to_discard"] = a.licsatmo_sources
     if not a.multi_prime:
         overrides["p12_multi_prime"] = False
     if a.nullify:
