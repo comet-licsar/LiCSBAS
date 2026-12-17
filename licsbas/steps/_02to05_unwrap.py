@@ -44,7 +44,7 @@ Outputs in GEOCmlX[GACOS][clip]:
 =====
 Usage
 =====
-LiCSBAS02to05_unwrap.py -i WORKdir [-M nlook] [-g lon1/lon2/lat1/lat2] [--filter gold|gauss|adf] [--gacos] [--hgtcorr] [--cascade/--cascade_full] [--thres float] [--freq float] [--n_para int] [--nolandmask]
+LiCSBAS02to05_unwrap.py -i WORKdir [-M nlook] [-g lon1/lon2/lat1/lat2] [--filter gold|gauss|adf] [--gacos] [--hgtcorr] [--cascade/--cascade_full] [--tophu] [--thres float] [--freq float] [--n_para int] [--nolandmask]
 
  -i  <str> Path to the work directory (i.e. folder that contains the input GEOC dir with the stack of geotiff data, and optionally other dirs: GEOC.MLI, GACOS)
  -M  <int> Number of multilooking factor (Default: 10, 10x10 multilooking)
@@ -57,6 +57,15 @@ LiCSBAS02to05_unwrap.py -i WORKdir [-M nlook] [-g lon1/lon2/lat1/lat2] [--filter
  --hgtcorr Apply height-correlation correction (default: not apply). Note this will be turned off if GACOS is to be used.
  --cascade  Apply cascade unwrapping approach: 1 cascade with 10xML layer (recommended)
  --cascade_full Apply full cascade unwrapping approach: 3 cascade steps through 10-5-3xML layers (experimental)
+ --tophu   Use the tophu multi-scale 2-D unwrapper (Caltech, https://tophu.readthedocs.io)
+           as the primary unwrapper instead of a direct snaphu call. Applied on the
+           prepared (clipped, GACOS-corrected, filtered, gap-filled) phase - tophu
+           itself performs a coarse->fine cascade. Requires tophu installed - if it
+           is not, the step is cancelled with installation instructions.
+           NOTE: tophu is an alternative to --cascade; if both are given, tophu takes
+           precedence and --cascade is disabled (double cascading is not recommended).
+           NOTE: use with --filter gold or adf (the goldstein/ADF path); with --filter
+           gauss the run falls back to snaphu with a warning.
  --thres <float> Threshold value for masking noise based on consistence (Default: 0.3)
  --freq <float>   Radar frequency in Hz (Default: 5.405e9 for Sentinel-1)
            (e.g., 1.27e9 for ALOS, 1.2575e9 for ALOS-2/U, 1.2365e9 for ALOS-2/{F,W})
@@ -359,6 +368,7 @@ def main(argv=None):
     gacoscorr = False
     do_landmask = True
     spfilter = 'gold'
+    use_tophu = False
     create_unw_previews = True
 
     try:
@@ -369,7 +379,7 @@ def main(argv=None):
     #%% Read options
     try:
         try:
-            opts, args = getopt.getopt(argv[1:], "hi:g:M:", ["help", "gacos", "nopngs", "hgtcorr", "cascade", "cascade_full", "filter=","nolandmask", "thres=", "freq=", "n_para="])
+            opts, args = getopt.getopt(argv[1:], "hi:g:M:", ["help", "gacos", "nopngs", "hgtcorr", "cascade", "cascade_full", "tophu", "filter=","nolandmask", "thres=", "freq=", "n_para="])
         except getopt.error as msg:
             raise Usage(msg)
         for o, a in opts:
@@ -400,6 +410,8 @@ def main(argv=None):
                     print('both cascade params set. Prioritising the cascade_full param')
                 cascade = True
                 only10 = False
+            elif o == '--tophu':
+                use_tophu = True
             elif o == '--freq':
                 freq = float(a)
             elif o == '--n_para':
@@ -426,7 +438,18 @@ def main(argv=None):
         print("  "+str(err.msg), file=sys.stderr)
         print("\nFor help, use -h or --help.\n", file=sys.stderr)
         return 2
-    
+
+    if use_tophu and cascade:
+        print('NOTE: --tophu takes precedence over --cascade (tophu is itself a multi-scale/unwapping')
+        print('cascade) - CASCADE WILL BE DISABLED. Double cascading is not recommended/tested.')
+    if use_tophu:
+        # check FIRST that tophu is installed - cancel with installation instructions if not
+        if not unw.check_tophu():
+            print("\nERROR: --tophu was requested but tophu is not installed. Cancelling "
+                  "(see installation instructions above).", file=sys.stderr)
+            return 2
+        print('tophu found - it will be used as the primary unwrapper (multi-scale framework).', flush=True)
+
     if gacoscorr and hgtcorr:
         print('WARNING, both GACOS and DEM-correlated signal corrections are ON. Turning hgtcorr OFF.')
         hgtcorr = False
@@ -456,6 +479,11 @@ def main(argv=None):
         use_gamma = True
         smooth = False
     print('Running unwrapping using given parameters')
+    pframe_extra = {}
+    if use_tophu:
+        # only pass the kwarg when used, so older licsar_extra versions (without
+        # the use_tophu param) keep working for regular snaphu runs
+        pframe_extra['use_tophu'] = True
     unw.process_frame(ml = ml, thres = thres, cliparea_geo = cliparea_geo, 
                 cascade=cascade, only10 = only10,
                 hgtcorr = hgtcorr, gacoscorr = gacoscorr,
@@ -467,7 +495,7 @@ def main(argv=None):
                 lowpass = False, defomax = 0.3, dolocal = True, frame = 'dummy', specmag = True,
                 pairsetfile = None, subtract_gacos = True, export_to_tif = False,
                 keep_coh_debug = True, use_amp_coh = False, use_coh_stab = False,
-                use_amp_stab = False, gacosdir = '../GACOS', do_landmask = do_landmask)
+                use_amp_stab = False, gacosdir = '../GACOS', do_landmask = do_landmask, **pframe_extra)
     
     #%% Generate the standard LiCSBAS-style GACOS correction plots (post-hoc,
     #%% same style as LiCSBAS03op_GACOS), because lics_unwrap applies the

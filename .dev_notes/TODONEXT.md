@@ -7,6 +7,28 @@ repo/ignore files, CI + 29 smoke tests, PEP 639 license, optional extras
 openquake/GDAL-source dep chain), lazy SNAPHU check, two tutorial
 notebooks, README/CHANGELOG updates, `.agents/skills/licsbas/SKILL.md`.
 
+## Session 2026-12-12 (tophu unwrapper; `--auto_spatial_cum` removed)
+- [x] **Tophu integration** (optional `--tophu` in step `02to05_unwrap`):
+  - step: `--tophu` flag (see `-h`); checks tophu is installed FIRST and cancels
+      (exit 2) with installation instructions if missing. Tophu is NOT on PyPI.
+  - licsar_extra `python/lics_unwrap.py`: `process_frame(..., use_tophu=False)`
+      threaded to `process_ifg_core`; replaces the direct SNAPHU call with
+      `unwrap_with_tophu(...)` (rasterio + `tophu.multiscale_unwrap`); suppresses
+      the post-unwrap SNAPHU residual pass; `check_tophu()` helper. Goldstein/ADF
+      path required (gauss filter → warning + snaphu fallback).
+  - Cascade↔tophu: tophu is an ALTERNATIVE to `--cascade`. If both given, tophu
+    takes precedence and cascade is DISABLED (loud WARNING; double cascading not
+    recommended/tested). Resolution in `process_frame` (works for all callers).
+  - Both batches (Rule 9): `batch_LiCSBAS.sh p02to05_tophu="y"`, `licsbas/batch.py`
+    `BatchConfig.p02to05_tophu=True` + CLI `licsbas-batch --tophu`.
+  - Smoke: `-h` OK; `--tophu` without tophu → clean cancel + instructions (exit 2). Not
+    yet run end-to-end (tophu not installed in this env; needs isce3+snaphu+tophu).
+- [x] **`--auto_spatial_cum` deprecated/REMOVED** (user approved): removed from step 16
+      (flag/parse/estimation/usage), `batch_LiCSBAS.sh` and `licsbas/batch.py` (now
+      `p16_auto_spatial` bool → `--auto_spatial`), SKILL.md/tests. `variogram_lib.
+      estimate_spatial_sigma_km` kept as a general library utility (still tested).
+- Full suite: **125 passed, 2 skipped**.
+
 ## Session 2026-07-24 (7 requested tasks — all done & pushed)
 - [x] Task 1+2 — **step 12/13 `--nullify*` docs**: expanded `-h` parameter blocks in
       `licsbas/steps/_12_loop_closure.py` + `_13_sb_inv.py` (all nullify/noloop/ref
@@ -28,9 +50,9 @@ notebooks, README/CHANGELOG updates, `.agents/skills/licsbas/SKILL.md`.
       `--auto_spatial`, and the W_LEEDS test-data location all documented.
 - Full suite: **125 passed, 2 skipped**.
 - Open decisions (awaiting user):
-  - Deprecate `--auto_spatial_cum` in favour of `--auto_spatial`? (both agree on the
-    W_LEEDS scene; vstd path is deterministic — user said deprecate later if vstd is
-    better.)
+  - [x] Deprecate `--auto_spatial_cum` in favour of `--auto_spatial`? — **DONE
+    2026-12-12: removed** (see session above; both agreed on the W_LEEDS scene —
+    vstd 19.1 km vs cum-5 16.9 km, both σ=5.0 km, vstd path deterministic).
   - LiCSBAS2 round-1 backports still pending (see section below).
 
 ## Semivariogram ref-chain + interactive ref + auto spatial — done 2026-12-21
